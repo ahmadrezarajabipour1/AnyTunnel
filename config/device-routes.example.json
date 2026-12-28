@@ -1,0 +1,25 @@
+{
+  "192.168.10.50": {
+    "mode": "vpn",
+    "profile": "ExampleServer.json",
+    "isp": "isp1",
+    "enabled": true,
+    "auto_isp": true,
+    "auto_config": true,
+    "auto_profiles": [
+      "ExampleServer.json",
+      "BackupServer.json"
+    ],
+    "bypass_iran": true
+  },
+  "192.168.10.51": {
+    "mode": "vpn",
+    "profile": "default",
+    "isp": "isp2",
+    "enabled": true,
+    "auto_isp": false,
+    "auto_config": false,
+    "auto_profiles": [],
+    "bypass_iran": false
+  }
+}

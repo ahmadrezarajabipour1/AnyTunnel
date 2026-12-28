@@ -1,0 +1,12 @@
+[Unit]
+Description=Apply V2Ray/Xray TPROXY Policy Routing
+After=network-online.target netfilter-persistent.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/v2ray-tproxy.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

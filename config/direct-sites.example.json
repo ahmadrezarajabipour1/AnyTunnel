@@ -1,0 +1,18 @@
+{
+  "enabled": true,
+  "bypass_ir_tld": true,
+  "domains": [
+    {
+      "domain": "linkedin.com",
+      "category": "International Allowed",
+      "note": "LinkedIn Web & App",
+      "enabled": true
+    },
+    {
+      "domain": "snapp.ir",
+      "category": "Iranian Direct",
+      "note": "Snapp",
+      "enabled": true
+    }
+  ]
+}

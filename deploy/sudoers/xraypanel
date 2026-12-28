@@ -1,0 +1,7 @@
+Defaults:xraypanel !requiretty
+xraypanel ALL=(root) NOPASSWD: /usr/local/bin/xray-apply /usr/local/etc/xray/profiles/*.json
+xraypanel ALL=(root) NOPASSWD: /bin/systemctl restart xray.service
+xraypanel ALL=(root) NOPASSWD: /bin/systemctl restart v2ray-tproxy.service
+xraypanel ALL=(root) NOPASSWD: /bin/systemctl restart systemd-timesyncd.service
+xraypanel ALL=(root) NOPASSWD: /usr/bin/timedatectl set-ntp true
+xraypanel ALL=(root) NOPASSWD: /usr/sbin/iptables -w -t mangle -nvL V2RAY

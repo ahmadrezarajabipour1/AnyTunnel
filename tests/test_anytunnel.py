@@ -1,0 +1,445 @@
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+XRAY_APPLY_PATH = os.path.join(REPO_ROOT, "scripts", "xray-apply")
+SERVER_PATH = os.path.join(REPO_ROOT, "app", "server.py")
+
+
+def load_xray_apply():
+    loader = importlib.machinery.SourceFileLoader("xray_apply_test", XRAY_APPLY_PATH)
+    spec = importlib.util.spec_from_loader("xray_apply_test", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def load_server():
+    orig_loader = importlib.machinery.SourceFileLoader
+
+    class PatchedLoader(orig_loader):
+        def __init__(self, fullname, path):
+            if path == "/usr/local/bin/xray-apply" and not os.path.exists(path):
+                path = XRAY_APPLY_PATH
+            super().__init__(fullname, path)
+
+    importlib.machinery.SourceFileLoader = PatchedLoader
+    try:
+        app_dir = os.path.join(REPO_ROOT, "app")
+        if app_dir not in sys.path:
+            sys.path.insert(0, app_dir)
+        if "server" in sys.modules:
+            return sys.modules["server"]
+        import server  # noqa: E402
+        return server
+    finally:
+        importlib.machinery.SourceFileLoader = orig_loader
+
+
+SAMPLE_CLIENT_CFG = {
+    "outbounds": [
+        {
+            "tag": "proxy",
+            "protocol": "vless",
+            "settings": {
+                "vnext": [
+                    {
+                        "address": "198.51.100.10",
+                        "port": 443,
+                        "users": [{"id": "00000000-0000-0000-0000-000000000000", "encryption": "none"}],
+                    }
+                ]
+            },
+            "streamSettings": {"network": "tcp"},
+        }
+    ]
+}
+
+
+class AnyTunnelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.xa = load_xray_apply()
+        cls.srv = load_server()
+
+    def test_bypass_iran_routing_order(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            prof_path = os.path.join(tmpdir, "TestProf.json")
+            with open(prof_path, "w", encoding="utf-8") as f:
+                json.dump(SAMPLE_CLIENT_CFG, f)
+
+            orig_pdir = self.xa.PROFILES_DIR
+            orig_ldr = self.xa._load_device_routes
+            orig_ldc = self.xa._load_direct_config
+            orig_lnc = self.xa._load_network_config
+            try:
+                self.xa.PROFILES_DIR = tmpdir
+                self.xa._load_network_config = lambda: (
+                    "192.168.10.10",
+                    12345,
+                    30808,
+                    [("adsl", 12341, "192.168.10.11"), ("mobinnet", 12342, "192.168.10.12")],
+                )
+                self.xa._load_direct_config = lambda: (True, True, ["regexp:.*\\.ir$", "domain:snapp.ir"])
+                self.xa._load_device_routes = lambda: {
+                    "192.168.4.199": {"mode": "vpn", "profile": "default", "isp": "mobinnet", "enabled": True, "bypass_iran": False},
+                    "192.168.4.198": {"mode": "vpn", "profile": "TestProf.json", "isp": "adsl", "enabled": True, "bypass_iran": False},
+                    "192.168.4.197": {"mode": "vpn", "profile": "TestProf.json", "isp": "mobinnet", "enabled": True, "bypass_iran": True},
+                }
+                out = self.xa.build_gateway_config(SAMPLE_CLIENT_CFG, include_device_routes=True)
+            finally:
+                self.xa.PROFILES_DIR = orig_pdir
+                self.xa._load_device_routes = orig_ldr
+                self.xa._load_direct_config = orig_ldc
+                self.xa._load_network_config = orig_lnc
+
+        rules = out["routing"]["rules"]
+
+        def find_idx(pred):
+            for i, r in enumerate(rules):
+                if pred(r):
+                    return i
+            return -1
+
+        i_lan = find_idx(lambda r: "192.168.0.0/16" in (r.get("ip") or []))
+        i_4199 = find_idx(lambda r: r.get("source") == ["192.168.4.199"] and r.get("outboundTag") == "proxy-mobinnet")
+        i_4198 = find_idx(lambda r: r.get("source") == ["192.168.4.198"] and r.get("outboundTag") == "dev_TestProf__adsl")
+        i_dom = find_idx(lambda r: bool(r.get("domain")))
+        i_ir = find_idx(lambda r: "geoip:ir" in (r.get("ip") or []))
+        i_4197 = find_idx(lambda r: r.get("source") == ["192.168.4.197"] and r.get("outboundTag") == "dev_TestProf__mobinnet")
+
+        self.assertTrue(all(idx >= 0 for idx in (i_lan, i_4199, i_4198, i_dom, i_ir, i_4197)))
+        self.assertLess(i_lan, i_4199)
+        self.assertLess(i_4199, i_dom)
+        self.assertLess(i_4198, i_dom)
+        self.assertLess(i_dom, i_ir)
+        self.assertLess(i_ir, i_4197)
+
+    def test_pick_fallback_route_and_reconcile(self):
+        srv = self.srv
+        orig = (
+            srv.PROFILES_DIR,
+            srv.get_best_isp_for_profile,
+            srv.get_best_config_and_isp,
+            srv.load_enabled_isps,
+            srv.load_device_routes,
+            srv.save_device_routes,
+            srv._get_online_isps_set,
+            srv.get_active_profile,
+            srv.load_auto_test_data,
+            srv.mt_ssh,
+            srv.reapply_active_xray,
+        )
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                srv.PROFILES_DIR = tmpdir
+                with open(os.path.join(tmpdir, "HealthyProf.json"), "w", encoding="utf-8") as pf:
+                    json.dump(SAMPLE_CLIENT_CFG, pf)
+
+                srv.get_best_isp_for_profile = lambda prof, online_isps=None, allowed_isps=None: ("mobinnet", {"tunnel_ok": True, "speed_mbps": 20.0})
+                p, i, _ = srv._pick_fallback_route("JetVPN.json", {"adsl", "mobinnet"}, {"adsl", "mobinnet"})
+                self.assertEqual((p, i), ("default", "mobinnet"))
+
+                saved = {}
+                mt_cmds = []
+                reapplied = []
+                srv.load_enabled_isps = lambda: ["adsl", "mobinnet"]
+                srv.load_device_routes = lambda: {
+                    "192.168.4.189": {
+                        "mode": "vpn",
+                        "profile": "DeadProf.json",
+                        "isp": "adsl",
+                        "enabled": True,
+                        "auto_isp": True,
+                        "auto_config": False,
+                        "auto_profiles": [],
+                    }
+                }
+                srv.save_device_routes = lambda d: saved.update(d)
+                srv._get_online_isps_set = lambda allowed_isps=None: {"adsl", "mobinnet"}
+                srv.get_active_profile = lambda: "JetVPN.json"
+                srv.load_auto_test_data = lambda: {
+                    "matrix": {
+                        "DeadProf.json": {"adsl": {"tunnel_ok": False}, "mobinnet": {"tunnel_ok": False}},
+                        "HealthyProf.json": {"mobinnet": {"tunnel_ok": True, "speed_mbps": 30.0, "tunnel_ms": 600}},
+                    }
+                }
+                srv.get_best_isp_for_profile = lambda prof, online_isps=None, allowed_isps=None: (None, None)
+                srv.get_best_config_and_isp = lambda proffs, online_isps=None, allowed_isps=None: ("HealthyProf.json", "mobinnet", {"tunnel_ok": True, "speed_mbps": 30.0})
+                srv.ISP_INFO["adsl"] = {"id": "adsl", "label": "ADSL", "bind_ip": "192.168.10.11", "gw_ip": "192.168.1.1", "gw_mark": "GW_ADSL", "vpn_mark": "VPN_ADSL"}
+                srv.ISP_INFO["mobinnet"] = {"id": "mobinnet", "label": "Mobinnet", "bind_ip": "192.168.10.12", "gw_ip": "192.168.4.80", "gw_mark": "GW_Mobinnet", "vpn_mark": "VPN_Mobinnet"}
+                srv.MODE_ISP_TO_MARK[("vpn", "adsl")] = "VPN_ADSL"
+                srv.MODE_ISP_TO_MARK[("vpn", "mobinnet")] = "VPN_Mobinnet"
+                srv.mt_ssh = lambda cmd, **kw: mt_cmds.append(cmd) or ""
+                srv.reapply_active_xray = lambda: reapplied.append(True)
+
+                sw = srv.reconcile_auto_isp_devices(target_profile="DeadProf.json")
+                self.assertEqual(len(sw), 1)
+                self.assertEqual(saved["192.168.4.189"]["profile"], "HealthyProf.json")
+                self.assertEqual(saved["192.168.4.189"]["isp"], "mobinnet")
+                self.assertTrue(mt_cmds and "VPN_Mobinnet" in mt_cmds[0])
+                self.assertEqual(len(reapplied), 1)
+        finally:
+            srv._net_cfg_cached = None
+            srv.load_network_config()
+            (
+                srv.PROFILES_DIR,
+                srv.get_best_isp_for_profile,
+                srv.get_best_config_and_isp,
+                srv.load_enabled_isps,
+                srv.load_device_routes,
+                srv.save_device_routes,
+                srv._get_online_isps_set,
+                srv.get_active_profile,
+                srv.load_auto_test_data,
+                srv.mt_ssh,
+                srv.reapply_active_xray,
+            ) = orig
+
+    def test_mt_set_device_bypass_iran(self):
+        srv = self.srv
+        orig = (
+            srv.mt_ssh,
+            srv.load_enabled_isps,
+            srv.load_device_routes,
+            srv.save_device_routes,
+            srv.reapply_active_xray,
+        )
+        try:
+            store = {}
+            reapplied = []
+            srv.ISP_INFO["adsl"] = {"id": "adsl", "label": "ADSL", "bind_ip": "192.168.10.11", "gw_ip": "192.168.1.1", "gw_mark": "GW_ADSL", "vpn_mark": "VPN_ADSL"}
+            srv.ISP_INFO["mobinnet"] = {"id": "mobinnet", "label": "Mobinnet", "bind_ip": "192.168.10.12", "gw_ip": "192.168.4.80", "gw_mark": "GW_Mobinnet", "vpn_mark": "VPN_Mobinnet"}
+            srv.MODE_ISP_TO_MARK[("vpn", "adsl")] = "VPN_ADSL"
+            srv.MODE_ISP_TO_MARK[("vpn", "mobinnet")] = "VPN_Mobinnet"
+            srv.mt_ssh = lambda cmd, **kw: ""
+            srv.load_enabled_isps = lambda: ["adsl", "mobinnet"]
+            srv.load_device_routes = lambda: dict(store)
+            srv.save_device_routes = lambda d: (store.clear(), store.update(d))
+            srv.reapply_active_xray = lambda: reapplied.append(True)
+
+            r1 = srv.mt_set_device("192.168.4.199", "vpn", "mobinnet", True, "Dev1", profile="default", bypass_iran=False)
+            self.assertFalse(r1["bypass_iran"])
+            self.assertFalse(store["192.168.4.199"]["bypass_iran"])
+            self.assertEqual(len(reapplied), 1)
+
+            r2 = srv.mt_set_device("192.168.4.199", "vpn", "mobinnet", True, "Dev1", profile="default", bypass_iran=True)
+            self.assertTrue(r2["bypass_iran"])
+            self.assertNotIn("192.168.4.199", store)
+            self.assertEqual(len(reapplied), 2)
+        finally:
+            srv._net_cfg_cached = None
+            srv.load_network_config()
+            (
+                srv.mt_ssh,
+                srv.load_enabled_isps,
+                srv.load_device_routes,
+                srv.save_device_routes,
+                srv.reapply_active_xray,
+            ) = orig
+
+    def test_reconcile_force_post_speedtest_bypasses_cooldown_and_hysteresis(self):
+        import time as _time
+        srv = self.srv
+        orig = (
+            srv.PROFILES_DIR,
+            srv.get_best_config_and_isp,
+            srv.load_enabled_isps,
+            srv.load_device_routes,
+            srv.save_device_routes,
+            srv._get_online_isps_set,
+            srv.get_active_profile,
+            srv.load_auto_test_data,
+            srv.mt_ssh,
+            srv.reapply_active_xray,
+            dict(srv._auto_switch_last_ts),
+        )
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                for fn in ("ProfA.json", "ProfB.json"):
+                    with open(os.path.join(tmpdir, fn), "w", encoding="utf-8") as f:
+                        json.dump(SAMPLE_CLIENT_CFG, f)
+                srv.PROFILES_DIR = tmpdir
+                store = {
+                    "192.168.4.185": {
+                        "mode": "vpn",
+                        "profile": "ProfA.json",
+                        "isp": "adsl",
+                        "enabled": True,
+                        "auto_isp": True,
+                        "auto_config": True,
+                        "auto_profiles": ["ProfA.json", "ProfB.json"],
+                        "comment": "MacBook",
+                    }
+                }
+                mt_cmds = []
+                reapplied = []
+                srv._auto_switch_last_ts["192.168.4.185"] = _time.monotonic()
+                srv.load_enabled_isps = lambda: ["adsl", "mobinnet"]
+                srv.load_device_routes = lambda: {k: dict(v) for k, v in store.items()}
+                srv.save_device_routes = lambda d: (store.clear(), store.update(d))
+                srv._get_online_isps_set = lambda allowed_isps=None: {"adsl", "mobinnet"}
+                srv.get_active_profile = lambda: "ProfA.json"
+                srv.load_auto_test_data = lambda: {
+                    "matrix": {
+                        "ProfA.json": {"adsl": {"tunnel_ok": True, "speed_mbps": 25.0, "tunnel_ms": 600}},
+                        "ProfB.json": {"mobinnet": {"tunnel_ok": True, "speed_mbps": 27.5, "tunnel_ms": 500}},
+                    }
+                }
+                srv.get_best_config_and_isp = lambda proffs, online_isps=None, allowed_isps=None: (
+                    "ProfB.json",
+                    "mobinnet",
+                    {"tunnel_ok": True, "speed_mbps": 27.5, "tunnel_ms": 500},
+                )
+                srv.ISP_INFO["adsl"] = {"id": "adsl", "label": "ADSL", "bind_ip": "192.168.10.11", "gw_ip": "192.168.1.1", "gw_mark": "GW_ADSL", "vpn_mark": "VPN_ADSL"}
+                srv.ISP_INFO["mobinnet"] = {"id": "mobinnet", "label": "Mobinnet", "bind_ip": "192.168.10.12", "gw_ip": "192.168.4.80", "gw_mark": "GW_Mobinnet", "vpn_mark": "VPN_Mobinnet"}
+                srv.MODE_ISP_TO_MARK[("vpn", "adsl")] = "VPN_ADSL"
+                srv.MODE_ISP_TO_MARK[("vpn", "mobinnet")] = "VPN_Mobinnet"
+                srv.mt_ssh = lambda cmd, **kw: mt_cmds.append(cmd) or ""
+                srv.reapply_active_xray = lambda: reapplied.append(True)
+
+                # Non-forced background check should hold during cooldown while current route works
+                sw_bg = srv.reconcile_auto_isp_devices(force=False)
+                self.assertEqual(sw_bg, [])
+
+                # Post-speed-test forced reconcile must STILL hold config switch when gain is <15% (25 -> 27.5 = +10%)
+                sw_below_15 = srv.reconcile_auto_isp_devices(force=True)
+                self.assertEqual(sw_below_15, [])
+                self.assertEqual(store["192.168.4.185"]["profile"], "ProfA.json")
+
+                # Once candidate config is >=15% faster (25 -> 29.0 = +16%), forced reconcile switches immediately despite cooldown
+                srv.get_best_config_and_isp = lambda proffs, online_isps=None, allowed_isps=None: (
+                    "ProfB.json",
+                    "mobinnet",
+                    {"tunnel_ok": True, "speed_mbps": 29.0, "tunnel_ms": 500},
+                )
+                sw_forced = srv.reconcile_auto_isp_devices(force=True)
+                self.assertEqual(len(sw_forced), 1)
+                self.assertEqual(store["192.168.4.185"]["profile"], "ProfB.json")
+                self.assertEqual(store["192.168.4.185"]["isp"], "mobinnet")
+                self.assertEqual(sw_forced[0]["comment"], "MacBook")
+                self.assertTrue(mt_cmds and "VPN_Mobinnet" in mt_cmds[0])
+                self.assertEqual(len(reapplied), 1)
+        finally:
+            srv.load_network_config()
+            (
+                srv.PROFILES_DIR,
+                srv.get_best_config_and_isp,
+                srv.load_enabled_isps,
+                srv.load_device_routes,
+                srv.save_device_routes,
+                srv._get_online_isps_set,
+                srv.get_active_profile,
+                srv.load_auto_test_data,
+                srv.mt_ssh,
+                srv.reapply_active_xray,
+                orig_ts,
+            ) = orig
+            srv._auto_switch_last_ts.clear()
+            srv._auto_switch_last_ts.update(orig_ts)
+
+    def test_dynamic_network_config_and_routeros_script(self):
+        srv = self.srv
+        orig_file = srv.NETWORK_CONFIG_FILE
+        orig_en = srv.ENABLED_ISPS_FILE
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                srv.NETWORK_CONFIG_FILE = os.path.join(tmpdir, "network-config.json")
+                srv.ENABLED_ISPS_FILE = os.path.join(tmpdir, "enabled-isps.json")
+                srv._net_cfg_cached = None
+                srv._net_cfg_mtime_ns = None
+
+                custom = {
+                    "gateway": {
+                        "name": "LabTunnel",
+                        "lan_ip": "10.20.0.10",
+                        "iface": "ens18",
+                        "subnet_cidr": "10.20.0.0/24",
+                        "tproxy_port": 12345,
+                        "socks_port": 30808,
+                        "dns_port": 53,
+                        "xray_api_port": 10085,
+                        "serverzone_acl_cidr": "10.20.0.0/24",
+                        "serverzone_acl_list": "ServerZone_Allow",
+                        "default_mark": "LabVPN",
+                    },
+                    "mikrotik": {
+                        "main_name": "CoreRouter",
+                        "main_host": "10.20.0.1",
+                        "ssh_port": 2222,
+                        "ssh_user": "netops",
+                        "ap_enabled": True,
+                        "ap_name": "RoofAP",
+                        "ap_host": "172.16.50.2",
+                        "ap_ssh_port": 22,
+                        "ap_ssh_user": "apops",
+                        "ap_isp_id": "lte_backup",
+                        "ap_iface": "wlan2",
+                        "ap_clock_tz": "Europe/Berlin",
+                        "night_links": [{"name": "ether1-wan", "label": "Fiber Uplink"}],
+                    },
+                    "isps": [
+                        {
+                            "id": "fiber",
+                            "label": "Fiber Main",
+                            "gw_ip": "192.168.100.1",
+                            "mt_host": "",
+                            "bind_ip": "10.20.0.11",
+                            "tproxy_port": 12341,
+                            "tun_name": "tun-fiber",
+                            "tun_subnet": "10.250.10.0/30",
+                            "tun_local_ip": "10.250.10.2",
+                            "tun_remote_ip": "10.250.10.1",
+                            "gw_mark": "GW_FIBER",
+                            "vpn_mark": "VPN_FIBER",
+                        },
+                        {
+                            "id": "lte_backup",
+                            "label": "LTE Modem",
+                            "gw_ip": "172.16.50.1",
+                            "mt_host": "172.16.50.2",
+                            "bind_ip": "10.20.0.12",
+                            "tproxy_port": 12342,
+                            "tun_name": "tun-lte",
+                            "tun_subnet": "10.250.11.0/30",
+                            "tun_local_ip": "10.250.11.2",
+                            "tun_remote_ip": "10.250.11.1",
+                            "gw_mark": "GW_LTE",
+                            "vpn_mark": "VPN_LTE",
+                        },
+                    ],
+                }
+                res = srv.save_network_config(custom, apply_system=False)
+                self.assertEqual(srv.MT_HOST, "10.20.0.1")
+                self.assertEqual(srv.MT_AP_HOST, "172.16.50.2")
+                self.assertEqual(srv.MT_PORT, "2222")
+                self.assertEqual(srv.MT_USER, "netops")
+                self.assertIn("fiber", srv.ISP_INFO)
+                self.assertIn("lte_backup", srv.ISP_INFO)
+                self.assertEqual(srv.MODE_ISP_TO_MARK[("vpn", "lte_backup")], "VPN_LTE")
+                self.assertEqual(srv.MODE_ISP_TO_MARK[("vpn", "auto")], "LabVPN")
+                self.assertTrue(srv._is_serverzone_net("10.20.0.55"))
+                self.assertFalse(srv._is_serverzone_net("192.168.3.55"))
+                self.assertIn("add name=ipip-lte_backup local-address=172.16.50.2 remote-address=10.20.0.12", res["routeros_script"])
+                self.assertIn("routing-mark=VPN_FIBER", res["routeros_script"])
+
+                # Overlong Linux tunnel interface name (>15 chars) must be rejected
+                bad = json.loads(json.dumps(custom))
+                bad["isps"][0]["tun_name"] = "tun-waytoolongname16"
+                with self.assertRaises(ValueError):
+                    srv.validate_network_config(bad)
+        finally:
+            srv.NETWORK_CONFIG_FILE = orig_file
+            srv.ENABLED_ISPS_FILE = orig_en
+            srv._net_cfg_cached = None
+            srv._net_cfg_mtime_ns = None
+            srv.load_network_config()
+
+
+if __name__ == "__main__":
+    unittest.main()

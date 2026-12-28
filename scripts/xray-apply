@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""Convert a client Xray JSON config into a multi-ISP + per-device + direct-site TPROXY+SOCKS+DNS gateway config."""
+import copy
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+DEST_CONFIG = "/usr/local/etc/xray/config.json"
+BACKUP_CONFIG = "/usr/local/etc/xray/config.json.bak"
+ACTIVE_MARKER = "/usr/local/etc/xray/.active_profile"
+PROFILES_DIR = "/usr/local/etc/xray/profiles"
+DEVICE_ROUTES_FILE = "/opt/xray-panel/data/device-routes.json"
+DIRECT_SITES_FILE = "/opt/xray-panel/data/direct-sites.json"
+NETWORK_CONFIG_FILE = os.environ.get("ANYTUNNEL_NETWORK_CONFIG", "/opt/xray-panel/data/network-config.json")
+LAN_DNS_IP = "192.168.10.10"
+TPROXY_PORT = 12345
+SOCKS_PORT = 30808
+SO_MARK = 255
+
+ISP_BINDINGS = [
+    ("isp1", 12341, "192.168.10.11"),
+    ("isp2", 12342, "192.168.10.12"),
+]
+ISP_BIND_MAP = {name: ip for name, _, ip in ISP_BINDINGS}
+
+
+def _load_network_config():
+    lan_ip = LAN_DNS_IP
+    tproxy_port = TPROXY_PORT
+    socks_port = SOCKS_PORT
+    bindings = list(ISP_BINDINGS)
+    if os.path.isfile(NETWORK_CONFIG_FILE):
+        try:
+            with open(NETWORK_CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                gw = data.get("gateway") or {}
+                if isinstance(gw, dict):
+                    if gw.get("lan_ip"):
+                        lan_ip = str(gw["lan_ip"]).strip()
+                    if gw.get("tproxy_port"):
+                        tproxy_port = int(gw["tproxy_port"])
+                    if gw.get("socks_port"):
+                        socks_port = int(gw["socks_port"])
+                raw_isps = data.get("isps") or []
+                parsed = []
+                for item in raw_isps:
+                    if not isinstance(item, dict):
+                        continue
+                    isp_id = str(item.get("id") or "").strip()
+                    bind_ip = str(item.get("bind_ip") or "").strip()
+                    tp_port = int(item.get("tproxy_port") or 0)
+                    if isp_id and bind_ip and 1 <= tp_port <= 65535:
+                        parsed.append((isp_id, tp_port, bind_ip))
+                if parsed:
+                    bindings = parsed
+        except Exception:
+            pass
+    return lan_ip, tproxy_port, socks_port, bindings
+
+_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+
+
+def _is_ipv4_or_ipv6(val):
+    if not val:
+        return True
+    s = str(val).strip("[]")
+    if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", s):
+        return True
+    return ":" in s
+
+
+def _extract_outbound_hosts(outbounds):
+    hosts = set()
+    for ob in outbounds or []:
+        if not isinstance(ob, dict):
+            continue
+        proto = str(ob.get("protocol") or "").lower()
+        if proto in ("freedom", "blackhole", "dns", ""):
+            continue
+        st = ob.get("settings") or {}
+        for v in (st.get("vnext") or []):
+            addr = str((v or {}).get("address") or "").strip().lower()
+            if addr and not _is_ipv4_or_ipv6(addr) and _HOST_RE.match(addr):
+                hosts.add(addr)
+        for s in (st.get("servers") or []):
+            addr = str((s or {}).get("address") or "").strip().lower()
+            if addr and not _is_ipv4_or_ipv6(addr) and _HOST_RE.match(addr):
+                hosts.add(addr)
+        for p in (st.get("peers") or []):
+            ep = str((p or {}).get("endpoint") or "").strip()
+            if ":" in ep:
+                addr = ep.rsplit(":", 1)[0].strip("[]").lower()
+                if addr and not _is_ipv4_or_ipv6(addr) and _HOST_RE.match(addr):
+                    hosts.add(addr)
+    return sorted(hosts)
+
+
+def _resolve_host_ipv4(host):
+    ips = set()
+    for ns in ("@8.8.8.8", "@1.1.1.1"):
+        try:
+            r = subprocess.run(["dig", "+time=2", "+tries=1", "+short", ns, host, "A"], capture_output=True, text=True, timeout=3)
+            for ln in (r.stdout or "").splitlines():
+                cand = ln.strip()
+                if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", cand):
+                    ips.add(cand)
+            if ips:
+                return sorted(ips)
+        except Exception:
+            pass
+    try:
+        for info in socket.getaddrinfo(host, None, socket.AF_INET):
+            cand = info[4][0]
+            if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", cand):
+                ips.add(cand)
+    except Exception:
+        pass
+    return sorted(ips)
+
+
+def pick_proxy_outbound(outbounds):
+    for ob in outbounds:
+        if ob.get("tag") == "proxy" and ob.get("protocol") not in ("freedom", "blackhole", "dns"):
+            return copy.deepcopy(ob)
+    for ob in outbounds:
+        if ob.get("protocol") not in ("freedom", "blackhole", "dns", None):
+            ob_copy = copy.deepcopy(ob)
+            ob_copy["tag"] = "proxy"
+            return ob_copy
+    raise ValueError("No valid proxy outbound found in input JSON")
+
+
+def _make_tproxy_inbound(tag, port):
+    return {
+        "tag": tag,
+        "listen": "0.0.0.0",
+        "port": port,
+        "protocol": "dokodemo-door",
+        "settings": {
+            "network": "tcp,udp",
+            "followRedirect": True,
+        },
+        "sniffing": {
+            "enabled": True,
+            "destOverride": ["http", "tls", "quic"],
+            "routeOnly": True,
+        },
+        "streamSettings": {
+            "sockopt": {
+                "tproxy": "tproxy",
+            }
+        },
+    }
+
+
+def _make_direct_outbound(tag, bind_ip=None):
+    ob = {
+        "tag": tag,
+        "protocol": "freedom",
+        "settings": {},
+        "streamSettings": {
+            "sockopt": {
+                "mark": SO_MARK,
+                "domainStrategy": "UseIPv4",
+            }
+        },
+    }
+    if bind_ip:
+        ob["sendThrough"] = bind_ip
+    return ob
+
+
+def _load_device_routes():
+    if not os.path.isfile(DEVICE_ROUTES_FILE):
+        return {}
+    try:
+        with open(DEVICE_ROUTES_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _load_direct_config():
+    if not os.path.isfile(DIRECT_SITES_FILE):
+        return (True, True, ["regexp:.*\\.ir$", "geosite:category-ir"])
+    try:
+        with open(DIRECT_SITES_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or not data.get("enabled", True):
+            return (False, False, [])
+        bypass_ir = bool(data.get("bypass_ir_tld", True))
+        patterns = []
+        seen = set()
+        if bypass_ir:
+            for p in ("regexp:.*\\.ir$", "geosite:category-ir"):
+                patterns.append(p)
+                seen.add(p)
+        for item in data.get("domains", []):
+            if not isinstance(item, dict) or not item.get("enabled", True):
+                continue
+            dom = (item.get("domain") or "").strip().lower()
+            if _HOST_RE.match(dom):
+                rule_dom = f"domain:{dom}"
+                if rule_dom not in seen:
+                    seen.add(rule_dom)
+                    patterns.append(rule_dom)
+        return (True, bypass_ir, patterns)
+    except Exception:
+        return (False, False, [])
+
+
+def build_gateway_config(client_cfg, include_device_routes=True):
+    lan_dns_ip, default_tproxy_port, socks_port, isp_bindings = _load_network_config()
+    isp_bind_map = {name: ip for name, _, ip in isp_bindings}
+
+    proxy_ob = pick_proxy_outbound(client_cfg.get("outbounds", []))
+    stream = proxy_ob.setdefault("streamSettings", {})
+    sockopt = stream.setdefault("sockopt", {})
+    sockopt["mark"] = SO_MARK
+    sockopt["domainStrategy"] = "UseIPv4"
+    sockopt.setdefault("tcpKeepAliveIdle", 60)
+    sockopt.setdefault("tcpKeepAliveInterval", 15)
+
+    inbounds = [_make_tproxy_inbound("tproxy-in", default_tproxy_port)]
+    outbounds = [proxy_ob]
+    routing_rules = [
+        {
+            "type": "field",
+            "inboundTag": ["api"],
+            "outboundTag": "api",
+        },
+        {
+            "type": "field",
+            "ip": [
+                "192.168.0.0/16",
+                "10.0.0.0/8",
+                "172.16.0.0/12",
+                "127.0.0.0/8",
+                "169.254.0.0/16",
+                "224.0.0.0/4",
+                "255.255.255.255/32",
+            ],
+            "outboundTag": "direct",
+        }
+    ]
+
+    # Gateway local DNS & SOCKS DNS go through tunnel to avoid ISP DNS poisoning
+    routing_rules.append({
+        "type": "field",
+        "inboundTag": ["dns-in", "socks"],
+        "port": "53",
+        "outboundTag": "proxy",
+    })
+
+    # Collect per-device routes first so full-tunnel (bypass_iran=False) overrides
+    # can be placed BEFORE global direct/Iran bypass rules while split-tunnel
+    # (bypass_iran=True) overrides remain AFTER them.
+    full_tunnel_rules = []
+    split_tunnel_rules = []
+    if include_device_routes:
+        dev_routes = _load_device_routes()
+        created_tags = set()
+        for dev_ip, cfg_entry in sorted(dev_routes.items()):
+            if not isinstance(cfg_entry, dict):
+                continue
+            if not cfg_entry.get("enabled", True):
+                continue
+            if cfg_entry.get("mode", "vpn") != "vpn":
+                continue
+            isp = (cfg_entry.get("isp") or "auto").strip()
+            bypass_iran_dev = bool(cfg_entry.get("bypass_iran", True))
+            prof = (cfg_entry.get("profile") or "default").strip()
+            if prof and prof != "default":
+                if not prof.endswith(".json"):
+                    prof = prof + ".json"
+                prof_path = os.path.realpath(os.path.join(PROFILES_DIR, os.path.basename(prof)))
+                if not prof_path.startswith(os.path.realpath(PROFILES_DIR) + os.sep) or not os.path.isfile(prof_path):
+                    continue
+                safe_p = re.sub(r"[^A-Za-z0-9_-]", "_", prof[:-5])
+                tag = f"dev_{safe_p}__{isp}"
+                if tag not in created_tags:
+                    with open(prof_path, "r", encoding="utf-8") as pf:
+                        p_json = json.load(pf)
+                    ob_dev = pick_proxy_outbound(p_json.get("outbounds", []))
+                    ob_dev["tag"] = tag
+                    dev_so = ob_dev.setdefault("streamSettings", {}).setdefault("sockopt", {})
+                    dev_so["mark"] = SO_MARK
+                    dev_so["domainStrategy"] = "UseIPv4"
+                    dev_so.setdefault("tcpKeepAliveIdle", 60)
+                    dev_so.setdefault("tcpKeepAliveInterval", 15)
+                    if isp in isp_bind_map:
+                        ob_dev["sendThrough"] = isp_bind_map[isp]
+                    outbounds.append(ob_dev)
+                    created_tags.add(tag)
+            else:
+                if bypass_iran_dev:
+                    continue
+                tag = f"proxy-{isp}" if isp in isp_bind_map else "proxy"
+            rule = {
+                "type": "field",
+                "source": [dev_ip],
+                "outboundTag": tag,
+            }
+            if bypass_iran_dev:
+                split_tunnel_rules.append(rule)
+            else:
+                full_tunnel_rules.append(rule)
+
+    # Full-tunnel devices (even Iranian sites go via tunnel) MUST run before direct bypass
+    routing_rules.extend(full_tunnel_rules)
+
+    # Direct bypass domain & GeoIP:IR rules MUST run BEFORE split-tunnel & default proxy rules
+    direct_enabled, bypass_ir, direct_patterns = _load_direct_config() if include_device_routes else (False, False, [])
+    if direct_enabled and direct_patterns:
+        for isp_name, _, _ in isp_bindings:
+            routing_rules.append({
+                "type": "field",
+                "inboundTag": [f"tproxy-{isp_name}"],
+                "domain": direct_patterns,
+                "outboundTag": f"direct-{isp_name}",
+            })
+        routing_rules.append({
+            "type": "field",
+            "domain": direct_patterns,
+            "outboundTag": "direct",
+        })
+    if direct_enabled and bypass_ir:
+        for isp_name, _, _ in isp_bindings:
+            routing_rules.append({
+                "type": "field",
+                "inboundTag": [f"tproxy-{isp_name}"],
+                "ip": ["geoip:ir"],
+                "outboundTag": f"direct-{isp_name}",
+            })
+        routing_rules.append({
+            "type": "field",
+            "ip": ["geoip:ir"],
+            "outboundTag": "direct",
+        })
+
+    # Per-device overrides that still bypass Iranian sites directly
+    routing_rules.extend(split_tunnel_rules)
+
+    # Default TPROXY DNS (port 53) AFTER per-device overrides so custom-profile devices resolve DNS via their own profile
+    routing_rules.append({
+        "type": "field",
+        "inboundTag": ["tproxy-in"],
+        "port": "53",
+        "outboundTag": "proxy",
+    })
+    for isp_name, _, _ in isp_bindings:
+        routing_rules.append({
+            "type": "field",
+            "inboundTag": [f"tproxy-{isp_name}"],
+            "port": "53",
+            "outboundTag": f"proxy-{isp_name}",
+        })
+
+    # Per-ISP default outbound rules (when device uses active global profile + specific ISP)
+    for isp_name, port, bind_ip in isp_bindings:
+        in_tag = f"tproxy-{isp_name}"
+        out_tag = f"proxy-{isp_name}"
+        inbounds.append(_make_tproxy_inbound(in_tag, port))
+        ob_isp = copy.deepcopy(proxy_ob)
+        ob_isp["tag"] = out_tag
+        ob_isp["sendThrough"] = bind_ip
+        outbounds.append(ob_isp)
+        outbounds.append(_make_direct_outbound(f"direct-{isp_name}", bind_ip=bind_ip))
+        routing_rules.append({
+            "type": "field",
+            "inboundTag": [in_tag],
+            "outboundTag": out_tag,
+        })
+
+    inbounds.extend([
+        {
+            "tag": "dns-in",
+            "listen": lan_dns_ip,
+            "port": 53,
+            "protocol": "dokodemo-door",
+            "settings": {
+                "address": "1.1.1.1",
+                "port": 53,
+                "network": "tcp,udp",
+            },
+        },
+        {
+            "tag": "api",
+            "listen": "127.0.0.1",
+            "port": 10085,
+            "protocol": "dokodemo-door",
+            "settings": {
+                "address": "127.0.0.1",
+            },
+        },
+        {
+            "tag": "socks",
+            "listen": "127.0.0.1",
+            "port": socks_port,
+            "protocol": "socks",
+            "settings": {
+                "auth": "noauth",
+                "udp": True,
+                "userLevel": 8,
+            },
+            "sniffing": {
+                "enabled": True,
+                "destOverride": ["http", "tls", "quic"],
+                "routeOnly": True,
+            },
+        },
+    ])
+
+    outbounds.extend([
+        _make_direct_outbound("direct"),
+        {
+            "tag": "block",
+            "protocol": "blackhole",
+            "settings": {
+                "response": {
+                    "type": "http",
+                }
+            },
+        },
+    ])
+
+    routing_rules.append({
+        "type": "field",
+        "network": "tcp,udp",
+        "outboundTag": "proxy",
+    })
+
+    vpn_hosts = _extract_outbound_hosts(outbounds)
+    dns_hosts = {
+        "domain:googleapis.cn": "googleapis.com",
+    }
+    if include_device_routes:
+        for h in vpn_hosts:
+            resolved_ips = _resolve_host_ipv4(h)
+            if resolved_ips:
+                dns_hosts[f"full:{h}"] = resolved_ips[0] if len(resolved_ips) == 1 else resolved_ips
+
+    dns_servers = []
+    if vpn_hosts:
+        dns_servers.append({
+            "address": "localhost",
+            "domains": [f"full:{h}" for h in vpn_hosts],
+        })
+    dns_servers.extend(["1.1.1.1", "8.8.8.8"])
+
+    return {
+        "log": {
+            "loglevel": client_cfg.get("log", {}).get("loglevel", "warning"),
+        },
+        "stats": {},
+        "api": {
+            "tag": "api",
+            "services": ["StatsService"],
+        },
+        "policy": {
+            "system": {
+                "statsOutboundUplink": True,
+                "statsOutboundDownlink": True,
+            },
+            "levels": {
+                "0": {
+                    "handshake": 12,
+                    "connIdle": 300,
+                    "uplinkOnly": 2,
+                    "downlinkOnly": 5,
+                    "bufferSize": 1024,
+                },
+                "8": {
+                    "handshake": 12,
+                    "connIdle": 300,
+                    "uplinkOnly": 2,
+                    "downlinkOnly": 5,
+                    "bufferSize": 1024,
+                },
+            }
+        },
+        "dns": {
+            "tag": "dns-internal",
+            "hosts": dns_hosts,
+            "queryStrategy": "UseIPv4",
+            "servers": dns_servers,
+        },
+        "inbounds": inbounds,
+        "outbounds": outbounds,
+        "routing": {
+            "domainStrategy": "IPIfNonMatch",
+            "rules": routing_rules,
+        },
+    }
+
+
+def main():
+    if len(sys.argv) != 2:
+        print(f"Usage: {sys.argv[0]} <client-config.json>", file=sys.stderr)
+        sys.exit(2)
+
+    raw_arg = sys.argv[1]
+    if os.path.islink(raw_arg):
+        print("Refusing symlink config path", file=sys.stderr)
+        sys.exit(1)
+    src_path = os.path.realpath(raw_arg)
+
+    with open(src_path, "r", encoding="utf-8") as f:
+        client_cfg = json.load(f)
+
+    gw_cfg = build_gateway_config(client_cfg)
+
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+        json.dump(gw_cfg, tf, indent=2, ensure_ascii=False)
+        tmp_path = tf.name
+
+    try:
+        res = subprocess.run(
+            ["/usr/local/bin/xray", "run", "-test", "-c", tmp_path],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            print("Xray config validation failed:", file=sys.stderr)
+            print(res.stdout, file=sys.stderr)
+            print(res.stderr, file=sys.stderr)
+            sys.exit(1)
+
+        same_cfg = False
+        if os.path.exists(DEST_CONFIG):
+            try:
+                with open(DEST_CONFIG, "r", encoding="utf-8") as ef:
+                    same_cfg = (json.load(ef) == gw_cfg)
+            except Exception:
+                same_cfg = False
+
+        xr_active = subprocess.run(["systemctl", "is-active", "--quiet", "xray.service"]).returncode == 0
+        tp_active = subprocess.run(["systemctl", "is-active", "--quiet", "v2ray-tproxy.service"]).returncode == 0
+
+        if same_cfg and xr_active and tp_active:
+            with open(ACTIVE_MARKER, "w", encoding="utf-8") as mf:
+                mf.write(os.path.basename(src_path) + "\n")
+            print(f"Config identical to active {DEST_CONFIG}; skipped restart.")
+        else:
+            if os.path.exists(DEST_CONFIG):
+                shutil.copy2(DEST_CONFIG, BACKUP_CONFIG)
+            shutil.move(tmp_path, DEST_CONFIG)
+            os.chmod(DEST_CONFIG, 0o640)
+            subprocess.run(["chown", "root:xray", DEST_CONFIG], check=True)
+            with open(ACTIVE_MARKER, "w", encoding="utf-8") as mf:
+                mf.write(os.path.basename(src_path) + "\n")
+            subprocess.run(["systemctl", "restart", "xray.service"], check=True)
+            if not tp_active:
+                subprocess.run(["systemctl", "restart", "v2ray-tproxy.service"], check=True)
+            print(f"Applied {src_path} -> {DEST_CONFIG} and restarted xray.service successfully.")
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+if __name__ == "__main__":
+    main()

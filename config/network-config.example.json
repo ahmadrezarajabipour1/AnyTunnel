@@ -1,0 +1,64 @@
+{
+  "gateway": {
+    "name": "AnyTunnel",
+    "lan_ip": "192.168.10.10",
+    "iface": "eth0",
+    "subnet_cidr": "192.168.10.0/24",
+    "tproxy_port": 12345,
+    "socks_port": 30808,
+    "dns_port": 53,
+    "xray_api_port": 10085,
+    "serverzone_acl_cidr": "",
+    "serverzone_acl_list": "ServerZone_Internet_Allow",
+    "default_mark": "UbuntuVPN"
+  },
+  "mikrotik": {
+    "main_name": "MikroTik Main",
+    "main_host": "192.168.10.1",
+    "ssh_port": 22,
+    "ssh_user": "anytunnel",
+    "ap_enabled": false,
+    "ap_name": "MikroTik Wi-Fi AP",
+    "ap_host": "",
+    "ap_ssh_port": 0,
+    "ap_ssh_user": "",
+    "ap_isp_id": "",
+    "ap_iface": "wlan1",
+    "ap_clock_tz": "UTC",
+    "night_links": []
+  },
+  "isps": [
+    {
+      "id": "isp1",
+      "label": "ISP 1 (WAN 1)",
+      "gw_ip": "192.168.1.1",
+      "mt_host": "",
+      "mt_ssh_port": 0,
+      "mt_ssh_user": "",
+      "bind_ip": "192.168.10.11",
+      "tproxy_port": 12341,
+      "tun_name": "tun-isp1",
+      "tun_subnet": "10.250.1.0/30",
+      "tun_local_ip": "10.250.1.2",
+      "tun_remote_ip": "10.250.1.1",
+      "gw_mark": "GW_ISP1",
+      "vpn_mark": "VPN_ISP1"
+    },
+    {
+      "id": "isp2",
+      "label": "ISP 2 (WAN 2)",
+      "gw_ip": "192.168.2.1",
+      "mt_host": "",
+      "mt_ssh_port": 0,
+      "mt_ssh_user": "",
+      "bind_ip": "192.168.10.12",
+      "tproxy_port": 12342,
+      "tun_name": "tun-isp2",
+      "tun_subnet": "10.250.2.0/30",
+      "tun_local_ip": "10.250.2.2",
+      "tun_remote_ip": "10.250.2.1",
+      "gw_mark": "GW_ISP2",
+      "vpn_mark": "VPN_ISP2"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+# AnyTunnel has zero external Python PyPI dependencies — it runs purely on the Python 3 standard library.
+# System packages required on the Ubuntu TPROXY gateway host:
+#   - python3 (>= 3.8)
+#   - xray-core (/usr/local/bin/xray)
+#   - iproute2, iptables, ethtool, openssh-client, dnsutils (dig), curl, systemd
