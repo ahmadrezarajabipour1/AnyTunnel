@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in AnyTunnel, please open a private security advisory on GitHub or contact the repository owner directly rather than filing a public issue with exploit details.
+If you discover a security vulnerability in PivoTunnel, please open a private security advisory on GitHub or contact the repository owner directly rather than filing a public issue with exploit details.
 
 ## Security Architecture
 

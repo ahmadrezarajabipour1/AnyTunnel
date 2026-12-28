@@ -1,15 +1,20 @@
 # Changelog
 
-All notable changes to **AnyTunnel** are documented in this file.
+All notable changes to **PivoTunnel** are documented in this file.
+
+## [1.2.1] - 2026-12-28
+
+### Changed
+- **Rebrand to `PivoTunnel`**: Renamed project, repository, web console defaults, scripts, environment variables (`PIVOTUNNEL_*`), tests (`tests/test_pivotunnel.py`), and documentation to **PivoTunnel** for global search uniqueness.
 
 ## [1.2.0] - 2026-12-28
 
 ### Added & Changed
-- **Official Rename to `AnyTunnel`**: Standardized project naming across the repository, default gateway config, unit tests, installer, and documentation.
+- **Official Rename to `PivoTunnel`**: Standardized project naming across the repository, default gateway config, unit tests, installer, and documentation.
 - **Dedicated Configuration View (`Settings → Configuration`)**: Reorganized the Settings tab into a clean primary Settings & Schedule view (`Enabled ISPs`, `Manual Night-Links`, `Auto-Test`, `Language`, `Password`) and a dedicated **Configuration** sub-view (`Network, MikroTik Routers & ISPs`, `AbuseIPDB API v2`, and `Server Ports & Endpoints`).
 - **Full Bilingual Web Console (English Default + Persian RTL Toggle)**: Made `en` (`LTR`) the default console language for international users while keeping complete Persian (`fa`, `RTL`) translations selectable anytime via the header switcher or Settings.
 - **Comprehensive English Setup & MikroTik Guide (`docs/SETUP_AND_MIKROTIK_GUIDE.md`)**: Documented clean Linux installation, PEM RSA SSH keys for RouterOS v6 & v7, IPIP tunnels, FastTrack exclusions, No-NAT rules, multi-subnet/VLAN modems, and troubleshooting.
-- **Environment Overrides & CI Checks**: Added `ANYTUNNEL_DATA_DIR`, `ANYTUNNEL_PROFILES_DIR`, `ANYTUNNEL_ACTIVE_MARKER`, `ANYTUNNEL_NETWORK_CONFIG`, `ANYTUNNEL_HTML_FILE`, `ANYTUNNEL_LISTEN_HOST`, and `ANYTUNNEL_PORT`; added duplicate HTML ID validation, JSON config validation, and Python 3.10/3.12 CI matrix.
+- **Environment Overrides & CI Checks**: Added `PIVOTUNNEL_DATA_DIR`, `PIVOTUNNEL_PROFILES_DIR`, `PIVOTUNNEL_ACTIVE_MARKER`, `PIVOTUNNEL_NETWORK_CONFIG`, `PIVOTUNNEL_HTML_FILE`, `PIVOTUNNEL_LISTEN_HOST`, and `PIVOTUNNEL_PORT`; added duplicate HTML ID validation, JSON config validation, and Python 3.10/3.12 CI matrix.
 
 ## [1.1.0] - 2026-12-28
 

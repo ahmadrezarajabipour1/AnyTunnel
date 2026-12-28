@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-NETWORK_CONFIG_FILE="${ANYTUNNEL_NETWORK_CONFIG:-/opt/xray-panel/data/network-config.json}"
+NETWORK_CONFIG_FILE="${PIVOTUNNEL_NETWORK_CONFIG:-/opt/xray-panel/data/network-config.json}"
 MARK=0x1
 TABLE=100
 

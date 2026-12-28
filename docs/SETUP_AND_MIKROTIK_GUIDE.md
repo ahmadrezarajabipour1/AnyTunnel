@@ -1,6 +1,6 @@
-# AnyTunnel Complete Setup & MikroTik RouterOS Guide
+# PivoTunnel Complete Setup & MikroTik RouterOS Guide
 
-This guide walks through deploying **AnyTunnel** from scratch on a new Linux gateway and configuring **MikroTik RouterOS (v6 & v7)** for multi-WAN policy routing, transparent Xray proxying (`TPROXY`), isolated modem/VLAN topologies, and optional Wi-Fi station uplink management.
+This guide walks through deploying **PivoTunnel** from scratch on a new Linux gateway and configuring **MikroTik RouterOS (v6 & v7)** for multi-WAN policy routing, transparent Xray proxying (`TPROXY`), isolated modem/VLAN topologies, and optional Wi-Fi station uplink management.
 
 ---
 
@@ -20,13 +20,13 @@ This guide walks through deploying **AnyTunnel** from scratch on a new Linux gat
 
 ## 1. Topology Overview
 
-AnyTunnel operates as a **policy-routed transparent gateway** alongside your MikroTik router—it does **not** replace MikroTik as your DHCP server or main firewall.
+PivoTunnel operates as a **policy-routed transparent gateway** alongside your MikroTik router—it does **not** replace MikroTik as your DHCP server or main firewall.
 
 ```mermaid
 flowchart LR
   C["LAN / Wi-Fi Clients"] --> MT["MikroTik Main Router<br/>Mangle PBR + FastTrack Exclusion"]
   MT -- "Direct Mark (GW_ISP1..N)" --> WAN["WAN Modems / Uplinks<br/>Same or Separate Subnets"]
-  MT -- "IPIP Tunnel + VPN Mark<br/>(10.250.x.1 <-> 10.250.x.2)" --> LINUX["Linux AnyTunnel Gateway<br/>v2ray-tproxy.sh + Xray-core"]
+  MT -- "IPIP Tunnel + VPN Mark<br/>(10.250.x.1 <-> 10.250.x.2)" --> LINUX["Linux PivoTunnel Gateway<br/>v2ray-tproxy.sh + Xray-core"]
   LINUX -- "Direct Bypass / Proxy Egress<br/>(via bind_ip -> ISP GW)" --> WAN
 ```
 
@@ -38,7 +38,7 @@ Replace these example addresses with whatever fits your network:
 | --- | --- | --- |
 | Main LAN | Router + Linux Gateway network | `192.168.10.0/24` |
 | MikroTik Main Router | Gateway, DHCP & PBR Mangle router | `192.168.10.1` |
-| Linux Gateway (`eth0`) | AnyTunnel host primary LAN IP | `192.168.10.10` |
+| Linux Gateway (`eth0`) | PivoTunnel host primary LAN IP | `192.168.10.10` |
 | Secondary Bind IPs on `eth0` | Per-ISP source bind + TPROXY listeners | `192.168.10.11` (`isp1`), `192.168.10.12` (`isp2`) |
 | IPIP Point-to-Point Links | `isp1` / `isp2` MikroTik ↔ Linux tunnels | `10.250.1.0/30` (`.1`/`.2`), `10.250.2.0/30` (`.1`/`.2`) |
 | ISP 1 Modem | Upstream WAN gateway (VLAN or bridged) | `192.168.1.1` |
@@ -64,10 +64,10 @@ bash -c "$(curl -L https://github.com/XTLS/Xray-install/raw/main/install-release
 xray version
 ```
 
-Make sure IP forwarding is enabled cleanly (AnyTunnel's `scripts/install.sh` and `scripts/v2ray-tproxy.sh` also configure sysctls automatically):
+Make sure IP forwarding is enabled cleanly (PivoTunnel's `scripts/install.sh` and `scripts/v2ray-tproxy.sh` also configure sysctls automatically):
 
 ```bash
-cat <<'EOF' | sudo tee /etc/sysctl.d/99-AnyTunnel.conf
+cat <<'EOF' | sudo tee /etc/sysctl.d/99-PivoTunnel.conf
 net.ipv4.ip_forward=1
 net.ipv4.conf.all.rp_filter=0
 net.ipv4.conf.default.rp_filter=0
@@ -75,11 +75,11 @@ EOF
 sudo sysctl --system
 ```
 
-### 2.2 Install AnyTunnel
+### 2.2 Install PivoTunnel
 
 ```bash
-git clone https://github.com/ahmadrezarajabipour1/AnyTunnel.git
-cd AnyTunnel
+git clone https://github.com/ahmadrezarajabipour1/PivoTunnel.git
+cd PivoTunnel
 sudo bash scripts/install.sh
 ```
 
@@ -92,21 +92,21 @@ What `scripts/install.sh` does:
 
 ### 2.3 Optional Environment Overrides
 
-To run AnyTunnel on custom paths or ports, set environment variables in a systemd drop-in (`sudo systemctl edit xray-panel.service`):
+To run PivoTunnel on custom paths or ports, set environment variables in a systemd drop-in (`sudo systemctl edit xray-panel.service`):
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ANYTUNNEL_DATA_DIR` | `/opt/xray-panel/data` | Runtime JSON configs, auth hash, SQLite `stats.db`, SSH keys |
-| `ANYTUNNEL_PROFILES_DIR` | `/opt/xray-panel/profiles` | Stored Xray JSON profiles |
-| `ANYTUNNEL_NETWORK_CONFIG` | `<DATA_DIR>/network-config.json` | Active topology file |
-| `ANYTUNNEL_LISTEN_HOST` | `0.0.0.0` | HTTP bind address |
-| `ANYTUNNEL_PORT` | `8080` | Web console HTTP port |
+| `PIVOTUNNEL_DATA_DIR` | `/opt/xray-panel/data` | Runtime JSON configs, auth hash, SQLite `stats.db`, SSH keys |
+| `PIVOTUNNEL_PROFILES_DIR` | `/opt/xray-panel/profiles` | Stored Xray JSON profiles |
+| `PIVOTUNNEL_NETWORK_CONFIG` | `<DATA_DIR>/network-config.json` | Active topology file |
+| `PIVOTUNNEL_LISTEN_HOST` | `0.0.0.0` | HTTP bind address |
+| `PIVOTUNNEL_PORT` | `8080` | Web console HTTP port |
 
 ---
 
 ## 3. SSH Key Generation & MikroTik Import
 
-AnyTunnel manages RouterOS strictly via non-interactive SSH keys (`BatchMode=yes`, `StrictHostKeyChecking=yes`). Password SSH login is never used.
+PivoTunnel manages RouterOS strictly via non-interactive SSH keys (`BatchMode=yes`, `StrictHostKeyChecking=yes`). Password SSH login is never used.
 
 ### 3.1 Generate an RSA Key in PEM Format (Compatible with RouterOS v6 & v7)
 
@@ -114,7 +114,7 @@ AnyTunnel manages RouterOS strictly via non-interactive SSH keys (`BatchMode=yes
 
 ```bash
 # On the Linux gateway (as root or temp directory):
-ssh-keygen -t rsa -b 4096 -m PEM -N "" -f /tmp/mt_id_rsa -C "AnyTunnel-controller"
+ssh-keygen -t rsa -b 4096 -m PEM -N "" -f /tmp/mt_id_rsa -C "PivoTunnel-controller"
 ```
 
 ### 3.2 Upload & Import the Public Key on MikroTik
@@ -123,8 +123,8 @@ Copy `/tmp/mt_id_rsa.pub` to your MikroTik router (via SCP or WinBox Files) and 
 
 ```routeros
 # Create dedicated automation user (change name if desired to match Settings -> Configuration -> SSH User)
-/user add name=anytunnel group=full comment="AnyTunnel Automation"
-/user ssh-keys import public-key-file=mt_id_rsa.pub user=anytunnel
+/user add name=pivotunnel group=full comment="PivoTunnel Automation"
+/user ssh-keys import public-key-file=mt_id_rsa.pub user=pivotunnel
 
 # Verify SSH service port (default 22, or your hardened port) and enable strong SSH crypto on v7
 /ip service set ssh disabled=no port=22
@@ -147,20 +147,20 @@ sudo chmod 0600 /opt/xray-panel/data/known_hosts
 sudo -u xraypanel ssh -i /opt/xray-panel/data/mt_id_rsa \
   -o UserKnownHostsFile=/opt/xray-panel/data/known_hosts \
   -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa \
-  -p 22 anytunnel@192.168.10.1 "/system identity print"
+  -p 22 pivotunnel@192.168.10.1 "/system identity print"
 ```
 
-> Note: AnyTunnel automatically includes compatibility flags (`HostKeyAlgorithms=+ssh-rsa`, `PubkeyAcceptedKeyTypes=+ssh-rsa`, `MACs=+hmac-sha1`) when needed for legacy RouterOS devices while keeping `StrictHostKeyChecking=yes`.
+> Note: PivoTunnel automatically includes compatibility flags (`HostKeyAlgorithms=+ssh-rsa`, `PubkeyAcceptedKeyTypes=+ssh-rsa`, `MACs=+hmac-sha1`) when needed for legacy RouterOS devices while keeping `StrictHostKeyChecking=yes`.
 
 ---
 
 ## 4. MikroTik Main Router Configuration (RouterOS v7 & v6)
 
-Open **Settings → Configuration** in AnyTunnel to view a tailored RouterOS script generated from your saved settings. Below is the complete reference explaining **every required rule** and why it matters.
+Open **Settings → Configuration** in PivoTunnel to view a tailored RouterOS script generated from your saved settings. Below is the complete reference explaining **every required rule** and why it matters.
 
 Replace:
 - `192.168.10.1` → Main MikroTik LAN IP
-- `192.168.10.10` → Linux AnyTunnel Gateway LAN IP
+- `192.168.10.10` → Linux PivoTunnel Gateway LAN IP
 - `192.168.10.11`, `192.168.10.12` → Linux secondary bind IPs (`isp.bind_ip`)
 - `192.168.1.1`, `192.168.2.1` → Upstream WAN modem gateways (`isp.gw_ip`)
 
@@ -170,9 +170,9 @@ Keep local LAN-to-LAN traffic off policy routing marks:
 
 ```routeros
 /ip firewall address-list
-add list=ANYTUNNEL_LAN address=192.168.0.0/16 comment="Private LAN RFC1918"
-add list=ANYTUNNEL_LAN address=10.0.0.0/8 comment="Private 10/8"
-add list=ANYTUNNEL_LAN address=172.16.0.0/12 comment="Private 172.16/12"
+add list=PIVOTUNNEL_LAN address=192.168.0.0/16 comment="Private LAN RFC1918"
+add list=PIVOTUNNEL_LAN address=10.0.0.0/8 comment="Private 10/8"
+add list=PIVOTUNNEL_LAN address=172.16.0.0/12 comment="Private 172.16/12"
 ```
 
 ### 4.2 IPIP Tunnels & Point-to-Point Tunnel IPs
@@ -181,15 +181,15 @@ Linux creates the other end automatically when `v2ray-tproxy.service` runs. On M
 
 ```routeros
 /interface ipip
-add name=ipip-isp1 local-address=192.168.10.1 remote-address=192.168.10.11 mtu=1480 disabled=no comment="AnyTunnel ISP 1 Tunnel"
-add name=ipip-isp2 local-address=192.168.10.1 remote-address=192.168.10.12 mtu=1480 disabled=no comment="AnyTunnel ISP 2 Tunnel"
+add name=ipip-isp1 local-address=192.168.10.1 remote-address=192.168.10.11 mtu=1480 disabled=no comment="PivoTunnel ISP 1 Tunnel"
+add name=ipip-isp2 local-address=192.168.10.1 remote-address=192.168.10.12 mtu=1480 disabled=no comment="PivoTunnel ISP 2 Tunnel"
 
 /ip address
-add address=10.250.1.1/30 interface=ipip-isp1 comment="AnyTunnel ISP 1 PTP"
-add address=10.250.2.1/30 interface=ipip-isp2 comment="AnyTunnel ISP 2 PTP"
+add address=10.250.1.1/30 interface=ipip-isp1 comment="PivoTunnel ISP 1 PTP"
+add address=10.250.2.1/30 interface=ipip-isp2 comment="PivoTunnel ISP 2 PTP"
 ```
 
-> Why `mtu=1480`? IPIP adds a 20-byte IP encapsulation header. Together with AnyTunnel's `TCPMSS --set-mss 1380` rule on Linux, TLS handshakes never stall over PPPoE/LTE uplinks.
+> Why `mtu=1480`? IPIP adds a 20-byte IP encapsulation header. Together with PivoTunnel's `TCPMSS --set-mss 1380` rule on Linux, TLS handshakes never stall over PPPoE/LTE uplinks.
 
 ### 4.3 Policy Routing Tables & Static Routes
 
@@ -205,29 +205,29 @@ add name=GW_ISP2 fib
 
 /ip route
 # Default Fallback Mark -> Linux Gateway Primary IP
-add dst-address=0.0.0.0/0 gateway=192.168.10.10 routing-table=UbuntuVPN check-gateway=ping comment="AnyTunnel Default Mark"
+add dst-address=0.0.0.0/0 gateway=192.168.10.10 routing-table=UbuntuVPN check-gateway=ping comment="PivoTunnel Default Mark"
 
 # Per-ISP Proxy Marks -> Linux via IPIP Tunnel
-add dst-address=0.0.0.0/0 gateway=10.250.1.2 routing-table=VPN_ISP1 comment="AnyTunnel VPN ISP 1"
-add dst-address=0.0.0.0/0 gateway=10.250.2.2 routing-table=VPN_ISP2 comment="AnyTunnel VPN ISP 2"
+add dst-address=0.0.0.0/0 gateway=10.250.1.2 routing-table=VPN_ISP1 comment="PivoTunnel VPN ISP 1"
+add dst-address=0.0.0.0/0 gateway=10.250.2.2 routing-table=VPN_ISP2 comment="PivoTunnel VPN ISP 2"
 
 # Per-ISP Direct Marks -> Modem Gateways Directly
-add dst-address=0.0.0.0/0 gateway=192.168.1.1 routing-table=GW_ISP1 check-gateway=ping comment="AnyTunnel Direct ISP 1"
-add dst-address=0.0.0.0/0 gateway=192.168.2.1 routing-table=GW_ISP2 check-gateway=ping comment="AnyTunnel Direct ISP 2"
+add dst-address=0.0.0.0/0 gateway=192.168.1.1 routing-table=GW_ISP1 check-gateway=ping comment="PivoTunnel Direct ISP 1"
+add dst-address=0.0.0.0/0 gateway=192.168.2.1 routing-table=GW_ISP2 check-gateway=ping comment="PivoTunnel Direct ISP 2"
 ```
 
 #### Option B: RouterOS v6 (`/ip route` with `routing-mark`)
 
 ```routeros
 /ip route
-add dst-address=0.0.0.0/0 gateway=192.168.10.10 routing-mark=UbuntuVPN check-gateway=ping comment="AnyTunnel Default Mark"
-add dst-address=0.0.0.0/0 gateway=10.250.1.2 routing-mark=VPN_ISP1 comment="AnyTunnel VPN ISP 1"
-add dst-address=0.0.0.0/0 gateway=10.250.2.2 routing-mark=VPN_ISP2 comment="AnyTunnel VPN ISP 2"
-add dst-address=0.0.0.0/0 gateway=192.168.1.1 routing-mark=GW_ISP1 check-gateway=ping comment="AnyTunnel Direct ISP 1"
-add dst-address=0.0.0.0/0 gateway=192.168.2.1 routing-mark=GW_ISP2 check-gateway=ping comment="AnyTunnel Direct ISP 2"
+add dst-address=0.0.0.0/0 gateway=192.168.10.10 routing-mark=UbuntuVPN check-gateway=ping comment="PivoTunnel Default Mark"
+add dst-address=0.0.0.0/0 gateway=10.250.1.2 routing-mark=VPN_ISP1 comment="PivoTunnel VPN ISP 1"
+add dst-address=0.0.0.0/0 gateway=10.250.2.2 routing-mark=VPN_ISP2 comment="PivoTunnel VPN ISP 2"
+add dst-address=0.0.0.0/0 gateway=192.168.1.1 routing-mark=GW_ISP1 check-gateway=ping comment="PivoTunnel Direct ISP 1"
+add dst-address=0.0.0.0/0 gateway=192.168.2.1 routing-mark=GW_ISP2 check-gateway=ping comment="PivoTunnel Direct ISP 2"
 ```
 
-### 4.4 Critical: Exempt PBR / AnyTunnel Traffic from FastTrack!
+### 4.4 Critical: Exempt PBR / PivoTunnel Traffic from FastTrack!
 
 If your MikroTik firewall has `action=fasttrack-connection`, FastTracked packets **skip `/ip firewall mangle`**, breaking per-device routing and dropping return traffic from Linux!
 
@@ -235,13 +235,13 @@ Place these `accept` rules **immediately above** your `fasttrack-connection` rul
 
 ```routeros
 /ip firewall filter
-# 1. Exclude traffic originating from or destined to the Linux AnyTunnel Gateway & IPIP tunnels
-add chain=forward action=accept src-address=192.168.10.10 place-before=0 comment="AnyTunnel: skip FastTrack from gateway"
-add chain=forward action=accept dst-address=192.168.10.10 place-before=0 comment="AnyTunnel: skip FastTrack to gateway"
-add chain=forward action=accept out-interface=ipip-isp1 place-before=0 comment="AnyTunnel: skip FastTrack ipip-isp1"
-add chain=forward action=accept in-interface=ipip-isp1 place-before=0 comment="AnyTunnel: skip FastTrack ipip-isp1 return"
-add chain=forward action=accept out-interface=ipip-isp2 place-before=0 comment="AnyTunnel: skip FastTrack ipip-isp2"
-add chain=forward action=accept in-interface=ipip-isp2 place-before=0 comment="AnyTunnel: skip FastTrack ipip-isp2 return"
+# 1. Exclude traffic originating from or destined to the Linux PivoTunnel Gateway & IPIP tunnels
+add chain=forward action=accept src-address=192.168.10.10 place-before=0 comment="PivoTunnel: skip FastTrack from gateway"
+add chain=forward action=accept dst-address=192.168.10.10 place-before=0 comment="PivoTunnel: skip FastTrack to gateway"
+add chain=forward action=accept out-interface=ipip-isp1 place-before=0 comment="PivoTunnel: skip FastTrack ipip-isp1"
+add chain=forward action=accept in-interface=ipip-isp1 place-before=0 comment="PivoTunnel: skip FastTrack ipip-isp1 return"
+add chain=forward action=accept out-interface=ipip-isp2 place-before=0 comment="PivoTunnel: skip FastTrack ipip-isp2"
+add chain=forward action=accept in-interface=ipip-isp2 place-before=0 comment="PivoTunnel: skip FastTrack ipip-isp2 return"
 
 # 2. Exclude any connection/routing-marked packets from FastTrack (or add routing-mark=main to your fasttrack rule on v6/v7):
 # Example existing fasttrack rule (modified to only fasttrack unmarked/main traffic if desired):
@@ -252,30 +252,30 @@ add chain=forward action=accept in-interface=ipip-isp2 place-before=0 comment="A
 
 ### 4.5 Critical: No-NAT (`srcnat accept`) Before Masquerade
 
-When MikroTik forwards client packets over `ipip-*` or directly to `<gateway.lan_ip>`, **do NOT masquerade them**—otherwise Xray's `source` device rules and AnyTunnel's per-device `stats.db` telemetry will see MikroTik's IP instead of each device's LAN IP!
+When MikroTik forwards client packets over `ipip-*` or directly to `<gateway.lan_ip>`, **do NOT masquerade them**—otherwise Xray's `source` device rules and PivoTunnel's per-device `stats.db` telemetry will see MikroTik's IP instead of each device's LAN IP!
 
 Place these `accept` rules **at the top** of `/ip firewall nat` (before any `masquerade` rule):
 
 ```routeros
 /ip firewall nat
-add chain=srcnat dst-address=192.168.10.10 action=accept place-before=0 comment="AnyTunnel: No-NAT toward Linux gateway"
-add chain=srcnat out-interface=ipip-isp1 action=accept place-before=0 comment="AnyTunnel: No-NAT on ipip-isp1"
-add chain=srcnat out-interface=ipip-isp2 action=accept place-before=0 comment="AnyTunnel: No-NAT on ipip-isp2"
+add chain=srcnat dst-address=192.168.10.10 action=accept place-before=0 comment="PivoTunnel: No-NAT toward Linux gateway"
+add chain=srcnat out-interface=ipip-isp1 action=accept place-before=0 comment="PivoTunnel: No-NAT on ipip-isp1"
+add chain=srcnat out-interface=ipip-isp2 action=accept place-before=0 comment="PivoTunnel: No-NAT on ipip-isp2"
 ```
 
 Keep standard `masquerade` on your **WAN-facing** interfaces/modems so outbound traffic from both LAN direct devices and Linux Xray (`sendThrough` bind IPs) is NATed normally going out to the internet.
 
-### 4.6 Per-Device Mangle Rules (Managed Automatically by AnyTunnel)
+### 4.6 Per-Device Mangle Rules (Managed Automatically by PivoTunnel)
 
-You do **not** create per-device Mangle rules manually. When you add or edit a device in AnyTunnel (**Devices → + Add Device**), AnyTunnel manages these two rules over SSH automatically:
-1. `chain=prerouting src-address=<device-ip> dst-address-list=!ANYTUNNEL_LAN action=mark-routing new-routing-mark=<VPN_ISP*|GW_ISP*|UbuntuVPN> passthrough=no comment=<DeviceName>`
+You do **not** create per-device Mangle rules manually. When you add or edit a device in PivoTunnel (**Devices → + Add Device**), PivoTunnel manages these two rules over SSH automatically:
+1. `chain=prerouting src-address=<device-ip> dst-address-list=!PIVOTUNNEL_LAN action=mark-routing new-routing-mark=<VPN_ISP*|GW_ISP*|UbuntuVPN> passthrough=no comment=<DeviceName>`
 2. `chain=postrouting dst-address=<device-ip> action=passthrough comment=RX:<DeviceName>` (used solely as a zero-overhead MikroTik byte counter for real-time speed & usage gauges)
 
 ---
 
 ## 5. Multi-Subnet / VLAN WAN Modems
 
-Because every ISP in AnyTunnel specifies:
+Because every ISP in PivoTunnel specifies:
 - `gw_ip`: Upstream modem IP
 - `mt_host` (optional): Separate MikroTik router IP if that modem sits behind another RouterOS box
 - `bind_ip`: Secondary IP assigned to the Linux NIC by `v2ray-tproxy.sh`
@@ -284,7 +284,7 @@ Because every ISP in AnyTunnel specifies:
 You can host WAN modems on separate VLANs, different physical router ports, or different RFC1918 subnets (e.g., `192.168.1.1` on `ether1`, `192.168.30.1` on a cellular/Wi-Fi bridge VLAN).
 
 **Important for Multi-WAN Xray `sendThrough`:**
-- When Xray sends traffic directly to `isp1` or proxies out over `isp1`, AnyTunnel uses `sendThrough: "<isp.bind_ip>"`.
+- When Xray sends traffic directly to `isp1` or proxies out over `isp1`, PivoTunnel uses `sendThrough: "<isp.bind_ip>"`.
 - `scripts/v2ray-tproxy.sh` attaches an `ip rule from <isp.bind_ip> lookup <table_id>` whose default route goes via `<isp.gw_ip>` (or MikroTik gateway if upstream modem is on another VLAN).
 - If `<isp.gw_ip>` is on a different L2 subnet from the Linux host (behind MikroTik), ensure MikroTik either:
   1. Bridges or routes the Linux `bind_ip` subnet cleanly toward the modem's interface/route table (e.g. a RouterOS mangle/routing-rule mapping `src-address=<isp.bind_ip>` → `routing-table=GW_ISP1`), **AND**
@@ -308,7 +308,7 @@ If one of your uplinks comes from a dedicated MikroTik Wi-Fi AP running in `stat
 ## 7. Optional: ServerZone ACL & Night-Link Scheduler
 
 ### Server / Restricted Subnet ACL (`serverzone_acl_cidr`)
-If you run a dedicated VLAN/subnet (e.g., `192.168.20.0/24`) that should only reach the internet when explicitly added and enabled in AnyTunnel:
+If you run a dedicated VLAN/subnet (e.g., `192.168.20.0/24`) that should only reach the internet when explicitly added and enabled in PivoTunnel:
 1. Set `MikroTik Internet ACL Range` to `192.168.20.0/24` and `Firewall Address-List Name` to `ServerZone_Internet_Allow`.
 2. Add a MikroTik forward drop rule for that subnet unless the IP is in `ServerZone_Internet_Allow`:
    ```routeros
@@ -317,7 +317,7 @@ If you run a dedicated VLAN/subnet (e.g., `192.168.20.0/24`) that should only re
    ```
 
 ### Night-Link Manual Control (`night_links`)
-If you disable PPPoE/LTE/tunnel interfaces automatically at midnight via `/system scheduler`, add those interface names (e.g., `pppoe-isp1`, `lte1`) under **Manual Night-Scheduler Interfaces** in **Settings → Configuration**. AnyTunnel exposes instant **Enable / Disable** controls on **Settings → Settings & Schedule**.
+If you disable PPPoE/LTE/tunnel interfaces automatically at midnight via `/system scheduler`, add those interface names (e.g., `pppoe-isp1`, `lte1`) under **Manual Night-Scheduler Interfaces** in **Settings → Configuration**. PivoTunnel exposes instant **Enable / Disable** controls on **Settings → Settings & Schedule**.
 
 ---
 

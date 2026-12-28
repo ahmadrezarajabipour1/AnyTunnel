@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# AnyTunnel installation / update script for Linux TPROXY Gateway
+# PivoTunnel installation / update script for Linux TPROXY Gateway
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Run as root: sudo bash scripts/install.sh" >&2
   exit 1
@@ -104,7 +104,7 @@ systemctl restart xray-panel.service
 
 LAN_URL="$(python3 -c 'import json; c=json.load(open("/opt/xray-panel/data/network-config.json")); print(c["gateway"]["lan_ip"])' 2>/dev/null || echo "<server-ip>")"
 echo ""
-echo "AnyTunnel installed!"
+echo "PivoTunnel installed!"
 echo "1) Open the Web Console: http://${LAN_URL}:8080/ (default password: admin1234 — change immediately in Settings)"
 echo "2) Place your MikroTik SSH private key at /opt/xray-panel/data/mt_id_rsa and known_hosts at /opt/xray-panel/data/known_hosts"
 echo "3) Configure your MikroTik routers & ISPs under Settings -> Configuration -> Network, MikroTik & ISPs, then apply the generated RouterOS script."

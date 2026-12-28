@@ -61,7 +61,7 @@ SAMPLE_CLIENT_CFG = {
 }
 
 
-class AnyTunnelTests(unittest.TestCase):
+class PivoTunnelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.xa = load_xray_apply()
@@ -434,8 +434,8 @@ class AnyTunnelTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     srv.validate_network_config(bad)
 
-                # Default branding must stay AnyTunnel
-                self.assertEqual(srv.DEFAULT_NETWORK_CONFIG["gateway"]["name"], "AnyTunnel")
+                # Default branding must stay PivoTunnel
+                self.assertEqual(srv.DEFAULT_NETWORK_CONFIG["gateway"]["name"], "PivoTunnel")
         finally:
             srv.NETWORK_CONFIG_FILE = orig_file
             srv.ENABLED_ISPS_FILE = orig_en

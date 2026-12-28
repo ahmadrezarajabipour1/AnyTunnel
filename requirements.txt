@@ -1,4 +1,4 @@
-# AnyTunnel has zero external Python PyPI dependencies — it runs purely on the Python 3 standard library.
+# PivoTunnel has zero external Python PyPI dependencies — it runs purely on the Python 3 standard library.
 # System packages required on the Linux TPROXY gateway host:
 #   - python3 (>= 3.9 recommended for zoneinfo stdlib support; 3.8 fallback supported)
 #   - xray-core (/usr/local/bin/xray)

@@ -1,5 +1,5 @@
 [Unit]
-Description=AnyTunnel — Xray Gateway & MikroTik PBR Web Management Console
+Description=PivoTunnel — Xray Gateway & MikroTik PBR Web Management Console
 After=network-online.target xray.service
 Wants=network-online.target
 

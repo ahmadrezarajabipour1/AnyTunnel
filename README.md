@@ -1,6 +1,6 @@
-# AnyTunnel
+# PivoTunnel
 
-**AnyTunnel** is a bilingual (English default / Persian RTL toggle), configurable multi-WAN **Xray-core TPROXY Gateway** and **MikroTik Policy-Based Routing (PBR)** web management console built purely on the Python 3 standard library and a mobile-first, accessible single-page web UI.
+**PivoTunnel** is a bilingual (English default / Persian RTL toggle), configurable multi-WAN **Xray-core TPROXY Gateway** and **MikroTik Policy-Based Routing (PBR)** web management console built purely on the Python 3 standard library and a mobile-first, accessible single-page web UI.
 
 > **Complete Setup & MikroTik Guide (English):** [docs/SETUP_AND_MIKROTIK_GUIDE.md](docs/SETUP_AND_MIKROTIK_GUIDE.md)
 > **Persian Guide:** [docs/README.fa.md](docs/README.fa.md) · **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **MikroTik Reference:** [docs/MIKROTIK_SETUP.md](docs/MIKROTIK_SETUP.md)
@@ -9,7 +9,7 @@
 
 ## Overview
 
-AnyTunnel runs on a Linux host (Ubuntu/Debian) behind a MikroTik router and orchestrates per-device, per-ISP, and per-profile routing across **any number of WAN links** (ISP modems on the same or separate subnets/VLANs, and optional secondary MikroTik Wi-Fi AP uplinks) using **IPIP tunnels** and Linux **TPROXY**.
+PivoTunnel runs on a Linux host (Ubuntu/Debian) behind a MikroTik router and orchestrates per-device, per-ISP, and per-profile routing across **any number of WAN links** (ISP modems on the same or separate subnets/VLANs, and optional secondary MikroTik Wi-Fi AP uplinks) using **IPIP tunnels** and Linux **TPROXY**.
 
 All gateway IPs, MikroTik SSH endpoints/names, optional Wi-Fi AP settings, AbuseIPDB API keys, server ports, and ISP definitions (`id`, label, modem IP, bind IP, TPROXY port, tunnel IPs, and MikroTik routing marks) are **fully editable directly in the Web Console** (**Settings → Configuration**), with an integrated **RouterOS script generator** tailored to your topology.
 
@@ -49,7 +49,7 @@ flowchart LR
 ## Repository Structure
 
 ```text
-AnyTunnel/
+PivoTunnel/
 ├── app/
 │   ├── server.py                    # ThreadingHTTPServer backend, MikroTik SSH, Xray & stats engine
 │   └── index.html                   # Single-page bilingual (EN/FA) console (mobile & desktop)
@@ -67,7 +67,7 @@ AnyTunnel/
 │   ├── ARCHITECTURE.md              # Deep-dive packet flow, routing order & watchdog design
 │   └── README.fa.md                 # Complete Persian guide
 ├── tests/
-│   └── test_anytunnel.py             # Unit tests for routing order, auto-switch, fallback & dynamic config
+│   └── test_pivotunnel.py            # Unit tests for routing order, auto-switch, fallback & dynamic config
 ├── .github/workflows/ci.yml         # Syntax checks, HTML/JSON validation & Python 3.10/3.12 unittest CI
 ├── requirements.txt                 # Pure Python 3.9+ stdlib note & OS package list
 ├── CHANGELOG.md
@@ -88,8 +88,8 @@ AnyTunnel/
 ### Installation
 
 ```bash
-git clone https://github.com/ahmadrezarajabipour1/AnyTunnel.git
-cd AnyTunnel
+git clone https://github.com/ahmadrezarajabipour1/PivoTunnel.git
+cd PivoTunnel
 sudo bash scripts/install.sh
 ```
 
@@ -114,7 +114,7 @@ sudo systemctl restart xray-panel.service
 Run syntax checks and the unit test suite locally:
 
 ```bash
-python3 -m py_compile app/server.py scripts/xray-apply tests/test_anytunnel.py
+python3 -m py_compile app/server.py scripts/xray-apply tests/test_pivotunnel.py
 bash -n scripts/v2ray-tproxy.sh scripts/install.sh
 python3 -m unittest discover -s tests -v
 ```

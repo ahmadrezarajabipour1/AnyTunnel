@@ -1,6 +1,6 @@
-# راهنمای فارسی پروژه AnyTunnel
+# راهنمای فارسی پروژه PivoTunnel
 
-**AnyTunnel** یک سامانهٔ جامع برای مدیریت **گیت‌وی Xray TPROXY** روی لینوکس (اوبونتو/دبیان) و **مسیریابی مبتنی بر سیاست (PBR)** روی روترهای **میکروتیک** است که کاملاً با کتابخانهٔ استاندارد Python 3 (بدون هیچ وابستگی خارجی پایتون) و با رابط کاربری وب دوزبانه (انگلیسی پیش‌فرض LTR + فارسی RTL) و موبایل‌پسند ساخته شده است.
+**PivoTunnel** یک سامانهٔ جامع برای مدیریت **گیت‌وی Xray TPROXY** روی لینوکس (اوبونتو/دبیان) و **مسیریابی مبتنی بر سیاست (PBR)** روی روترهای **میکروتیک** است که کاملاً با کتابخانهٔ استاندارد Python 3 (بدون هیچ وابستگی خارجی پایتون) و با رابط کاربری وب دوزبانه (انگلیسی پیش‌فرض LTR + فارسی RTL) و موبایل‌پسند ساخته شده است.
 
 > راهنمای جامع انگلیسی نصب و تنظیمات کامل میکروتیک (نسخهٔ v6 و v7): [SETUP_AND_MIKROTIK_GUIDE.md](SETUP_AND_MIKROTIK_GUIDE.md)
 
@@ -31,8 +31,8 @@
 ## نصب و راه‌اندازی سریع روی سرور لینوکس
 
 ```bash
-git clone https://github.com/ahmadrezarajabipour1/AnyTunnel.git
-cd AnyTunnel
+git clone https://github.com/ahmadrezarajabipour1/PivoTunnel.git
+cd PivoTunnel
 sudo bash scripts/install.sh
 ```
 

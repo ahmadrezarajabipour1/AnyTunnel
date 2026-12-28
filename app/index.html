@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#070b12">
-<title>AnyTunnel · Multi-WAN Xray & MikroTik Console</title>
+<title>PivoTunnel · Multi-WAN Xray & MikroTik Console</title>
 <style nonce="__CSP_NONCE__">
   :root {
     color-scheme: dark;
@@ -986,7 +986,7 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12a4 4 0 0 1 8 0"/><path d="M5 12h14"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
       </div>
       <div>
-        <h1 class="brand-title"><span id="hdrDot" class="dot" aria-hidden="true"></span> <span id="hdrName" class="ltr">AnyTunnel</span> <span id="hdrHostSub" class="ltr brand-sub"></span></h1>
+        <h1 class="brand-title"><span id="hdrDot" class="dot" aria-hidden="true"></span> <span id="hdrName" class="ltr">PivoTunnel</span> <span id="hdrHostSub" class="ltr brand-sub"></span></h1>
       </div>
     </div>
 
@@ -1017,7 +1017,7 @@
     <div class="card-head">
       <h2 class="card-title">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        <span data-fa="ورود به AnyTunnel">Sign in to AnyTunnel</span>
+        <span data-fa="ورود به PivoTunnel">Sign in to PivoTunnel</span>
       </h2>
     </div>
     <p class="hint" data-fa="برای مدیریت تانل‌ها، دستگاه‌ها و سرویس‌دهنده‌ها رمز عبور را وارد کنید.">Enter your console password to manage tunnels, devices, and WAN links.</p>
@@ -1650,7 +1650,7 @@
           <div class="grid2 mb8">
             <div>
               <label for="netGwName" class="stat-label" data-fa="نام کنسول">Console Name</label>
-              <input id="netGwName" class="ltr" placeholder="AnyTunnel">
+              <input id="netGwName" class="ltr" placeholder="PivoTunnel">
             </div>
             <div>
               <label for="netGwIp" class="stat-label" data-fa="آدرس IP گیت‌وی (LAN IP)">Gateway LAN IP</label>
@@ -1703,7 +1703,7 @@
             </div>
             <div>
               <label for="netMtUser" class="stat-label" data-fa="نام کاربری SSH میکروتیک">MikroTik SSH User</label>
-              <input id="netMtUser" class="ltr" placeholder="anytunnel">
+              <input id="netMtUser" class="ltr" placeholder="pivotunnel">
             </div>
           </div>
 
@@ -2224,7 +2224,7 @@ function closeOverlayModal(elOrId) {
 
 let uiLang = (() => {
   try {
-    return localStorage.getItem('anytunnel_lang') === 'fa' ? 'fa' : 'en';
+    return localStorage.getItem('pivotunnel_lang') === 'fa' ? 'fa' : 'en';
   } catch (_) { return 'en'; }
 })();
 
@@ -2306,7 +2306,7 @@ function applyStaticI18n() {
 
 function setUiLang(lang) {
   uiLang = lang === 'fa' ? 'fa' : 'en';
-  try { localStorage.setItem('anytunnel_lang', uiLang); } catch (_) {}
+  try { localStorage.setItem('pivotunnel_lang', uiLang); } catch (_) {}
   applyStaticI18n();
   if (networkConfigCache) applyNetworkConfigToUi(networkConfigCache);
   if (mtCache) {
@@ -2354,7 +2354,7 @@ function applyNetworkConfigToUi(cfg) {
   ISP_LABELS = { auto: T(`Default (${gw.default_mark || 'UbuntuVPN'})`, `پیش‌فرض (${gw.default_mark || 'UbuntuVPN'})`) };
   isps.forEach(x => { ISP_LABELS[x.id] = x.label || x.id; });
 
-  const gwTitle = gw.name || 'AnyTunnel';
+  const gwTitle = gw.name || 'PivoTunnel';
   const hdrName = document.getElementById('hdrName');
   const hdrHostSub = document.getElementById('hdrHostSub');
   if (hdrName) hdrName.textContent = gwTitle;
@@ -6206,7 +6206,7 @@ function renderNetworkSettingsForm(st) {
   const g = netDraftConfig.gateway;
   const m = netDraftConfig.mikrotik;
 
-  document.getElementById('netGwName').value = g.name || 'AnyTunnel';
+  document.getElementById('netGwName').value = g.name || 'PivoTunnel';
   document.getElementById('netGwIp').value = g.lan_ip || '';
   document.getElementById('netGwIface').value = g.iface || 'eth0';
   document.getElementById('netGwSubnet').value = g.subnet_cidr || '';

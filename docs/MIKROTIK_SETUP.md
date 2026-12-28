@@ -2,17 +2,17 @@
 
 > For the full step-by-step installation, PEM SSH key guide, RouterOS v6/v7 rules, FastTrack exemptions, and troubleshooting, read [SETUP_AND_MIKROTIK_GUIDE.md](SETUP_AND_MIKROTIK_GUIDE.md).
 
-AnyTunnel manages your **MikroTik Main Router** (and an optional **MikroTik Wi-Fi AP Router**) over key-based SSH. All IP addresses, SSH port/user, marks, and ISP interfaces are configurable inside the Web Console under **Settings → Configuration**, which also generates an exact RouterOS script for your saved topology.
+PivoTunnel manages your **MikroTik Main Router** (and an optional **MikroTik Wi-Fi AP Router**) over key-based SSH. All IP addresses, SSH port/user, marks, and ISP interfaces are configurable inside the Web Console under **Settings → Configuration**, which also generates an exact RouterOS script for your saved topology.
 
 ---
 
 ## 1. Create Dedicated SSH User & Key Access (RouterOS)
 
-Generate an RSA PEM keypair (`-m PEM`) on your workstation or gateway and import the public key to MikroTik for a dedicated management user (e.g., `anytunnel`):
+Generate an RSA PEM keypair (`-m PEM`) on your workstation or gateway and import the public key to MikroTik for a dedicated management user (e.g., `pivotunnel`):
 
 ```routeros
-/user add name=anytunnel group=full
-/user ssh-keys import public-key-file=mt_id_rsa.pub user=anytunnel
+/user add name=pivotunnel group=full
+/user ssh-keys import public-key-file=mt_id_rsa.pub user=pivotunnel
 ```
 
 Install the private key (`mt_id_rsa`) and host fingerprint (`known_hosts`) on your Linux gateway under `/opt/xray-panel/data/` (`chmod 0600`, owned by `xraypanel:xraypanel`), then click **Test Main SSH** inside **Settings → Configuration**.
@@ -21,7 +21,7 @@ Install the private key (`mt_id_rsa`) and host fingerprint (`known_hosts`) on yo
 
 ## 2. IPIP Tunnels & Point-to-Point Links
 
-For each ISP defined in AnyTunnel, create a matching IPIP tunnel between MikroTik and that ISP's `bind_ip` on the Linux gateway (`scripts/v2ray-tproxy.sh` creates the Linux side automatically from `network-config.json`):
+For each ISP defined in PivoTunnel, create a matching IPIP tunnel between MikroTik and that ISP's `bind_ip` on the Linux gateway (`scripts/v2ray-tproxy.sh` creates the Linux side automatically from `network-config.json`):
 
 ```routeros
 /interface ipip
@@ -39,7 +39,7 @@ add address=10.250.2.1/30 interface=ipip-isp2
 
 ## 3. Policy Routing Marks, No-NAT & FastTrack Exemption
 
-Each LAN device added in AnyTunnel gets a `/ip firewall mangle` `prerouting` routing-mark rule (`dst-address=!<lan-supernet>`) and a `postrouting` `RX:<name>` passthrough counter rule:
+Each LAN device added in PivoTunnel gets a `/ip firewall mangle` `prerouting` routing-mark rule (`dst-address=!<lan-supernet>`) and a `postrouting` `RX:<name>` passthrough counter rule:
 
 | Mark (Configurable) | Target |
 | --- | --- |
@@ -55,5 +55,5 @@ Each LAN device added in AnyTunnel gets a `/ip firewall mangle` `prerouting` rou
 
 ## 4. Optional Features
 
-- **Server Subnet ACL (`serverzone_acl_cidr`):** If set in Configuration (e.g. for an isolated server VLAN), AnyTunnel maintains the configured RouterOS address-list (`serverzone_acl_list`) so hosts in that range only get outbound access when enabled in the console.
+- **Server Subnet ACL (`serverzone_acl_cidr`):** If set in Configuration (e.g. for an isolated server VLAN), PivoTunnel maintains the configured RouterOS address-list (`serverzone_acl_list`) so hosts in that range only get outbound access when enabled in the console.
 - **Optional Wi-Fi AP Router (`ap_enabled`):** Configure a separate MikroTik AP host, interface (`wlan1`), SSH credentials (if different), and timezone to enable phone-style Wi-Fi station scanning/connecting and automatic RTC clock sync from the console.
