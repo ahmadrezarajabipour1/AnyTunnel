@@ -993,7 +993,7 @@
     <nav id="deskNav" class="desk-nav hidden" aria-label="Main Menu" data-fa-aria="منوی اصلی">
       <button id="dnav-dash" class="active" data-tab="dash" data-fa="داشبورد">Dashboard</button>
       <button id="dnav-devices" data-tab="devices" data-fa="دستگاه‌ها و ISP">Devices & ISPs</button>
-      <button id="dnav-profiles" data-tab="profiles" data-fa="کانفیگ و سایت‌ها">Configs & Sites</button>
+      <button id="dnav-profiles" data-tab="profiles" data-fa="تونل و سایت‌ها">Tunnels & Sites</button>
       <button id="dnav-v2ray" data-tab="v2ray" data-fa="اشتراک‌ها">Subscriptions</button>
       <button id="dnav-stats" data-tab="stats" data-fa="آمار مصرف">Statistics</button>
       <button id="dnav-settings" data-tab="settings" data-fa="تنظیمات و لاگ">Settings & Logs</button>
@@ -1057,7 +1057,7 @@
         </div>
         <div class="grid2 mb10">
           <div class="stat-box">
-            <span class="stat-label" data-fa="پروفایل فعال سراسری">Global Active Profile</span>
+            <span class="stat-label" data-fa="تونل فعال سراسری">Global Active Tunnel</span>
             <div id="stProfile" class="hero-profile ltr">-</div>
           </div>
           <div class="stat-box">
@@ -1210,8 +1210,8 @@
 
   <!-- TAB: PROFILES, MATRIX & DIRECT SITES -->
   <section id="tab-profiles" class="hidden stack">
-    <div class="sub-nav" role="tablist" aria-label="Configs & Direct Sites" data-fa-aria="بخش کانفیگ‌ها و سایت‌های مستقیم">
-      <button type="button" id="subProfBtn" class="active" data-profsub="profiles" data-fa="پروفایل‌ها و مقایسه ISP">Profiles & ISP Matrix</button>
+    <div class="sub-nav" role="tablist" aria-label="Tunnels & Direct Sites" data-fa-aria="بخش تونل‌ها و سایت‌های مستقیم">
+      <button type="button" id="subProfBtn" class="active" data-profsub="profiles" data-fa="تونل‌ها و مقایسه ISP">Tunnels & ISP Matrix</button>
       <button type="button" id="subSitesBtn" data-profsub="sites" data-fa="سایت‌های مستقیم (Bypass)">Direct Sites (Bypass)</button>
     </div>
 
@@ -1220,7 +1220,7 @@
         <div class="card-head wrap-row">
           <h2 class="card-title">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16l4-8 4 5 4-9"/></svg>
-            <span id="matrixCardTitle">Config Comparison Matrix</span>
+            <span id="matrixCardTitle">Tunnel Comparison Matrix</span>
           </h2>
           <span id="matrixProgress" class="badge b-mute" data-fa="آماده تست">Ready</span>
         </div>
@@ -1237,7 +1237,7 @@
 
         <div id="mxToolbar" class="mx-toolbar mb10">
           <div class="mx-toolbar-grid">
-            <input id="mxFilterSearch" placeholder="Search config name…" data-fa-ph="جستجوی نام کانفیگ…" autocomplete="off" aria-label="Search config name" data-fa-aria="جستجوی نام کانفیگ در مقایسه">
+            <input id="mxFilterSearch" placeholder="Search tunnel name…" data-fa-ph="جستجوی نام تونل…" autocomplete="off" aria-label="Search tunnel name" data-fa-aria="جستجوی نام تونل در مقایسه">
             <select id="mxFilterCountry" aria-label="Filter by country" data-fa-aria="فیلتر بر اساس کشور">
               <option value="all" data-fa="همه کشورها">All Countries</option>
             </select>
@@ -1254,7 +1254,7 @@
               <option value="speed" data-fa="مرتب: بیشترین سرعت">Sort: Highest Speed</option>
               <option value="ping" data-fa="مرتب: کمترین پینگ">Sort: Lowest Ping</option>
               <option value="quality" data-fa="مرتب: بالاترین کیفیت IP">Sort: Highest IP Quality</option>
-              <option value="name" data-fa="مرتب: نام کانفیگ">Sort: Config Name</option>
+              <option value="name" data-fa="مرتب: نام تونل">Sort: Tunnel Name</option>
             </select>
           </div>
           <div class="row between wrap-row mt6">
@@ -1272,9 +1272,9 @@
         <div class="card-head">
           <h2 class="card-title">
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            <span data-fa="پروفایل‌ها و کانفیگ‌های V2Ray">V2Ray Profiles & Configs</span>
+            <span data-fa="تونل‌های V2Ray">V2Ray Tunnels</span>
           </h2>
-          <button id="btnAddProf" class="btn-sm btn-primary" data-fa="+ افزودن کانفیگ">+ Add Profile</button>
+          <button id="btnAddProf" class="btn-sm btn-primary" data-fa="+ افزودن تونل">+ Add Tunnel</button>
         </div>
         <div id="profilesList" class="cards-grid"></div>
       </div>
@@ -1383,14 +1383,14 @@
           <span data-fa="گروه‌های اشتراک V2Ray (Subscription Groups)">V2Ray Subscription Groups</span>
         </h2>
         <div class="row wrap-row">
-          <select id="subTestIsp" class="sel-sm" aria-label="Select ISP for testing" data-fa-aria="انتخاب ISP برای تست کانفیگ‌ها">
+          <select id="subTestIsp" class="sel-sm" aria-label="Select ISP for testing" data-fa-aria="انتخاب ISP برای تست تونل‌ها">
             <option value="all" selected>All ISPs (Speed + Ping)</option>
             <option value="auto">Default</option>
           </select>
           <label class="chk-lbl fs13" style="min-height:36px" title="Measure download speed (Mbps) alongside ping" data-fa-title="اندازه‌گیری سرعت دانلود (Mbps) کنار پینگ">
             <input type="checkbox" id="subTestSpeedChk" checked> <span data-fa="سنجش سرعت">Speed Test</span>
           </label>
-          <button id="btnTestAllSubs" type="button" class="btn-sm btn-info" title="Test configs across all subscription groups" data-fa-title="تست کل کانفیگ‌های همه گروه‌های اشتراک">
+          <button id="btnTestAllSubs" type="button" class="btn-sm btn-info" title="Test tunnels across all subscription groups" data-fa-title="تست کل تونل‌های همه گروه‌های اشتراک">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
             <span data-fa="تست همه اشتراک‌ها">Test All Subs</span>
           </button>
@@ -1402,7 +1402,7 @@
           <button id="btnAddSubGroup" type="button" class="btn-sm btn-primary" data-fa="+ گروه جدید">+ New Group</button>
         </div>
       </div>
-      <p class="hint m0" data-fa="لینک‌های اشتراک را به عنوان گروه جدید اضافه کنید تا تمام کانفیگ‌های داخل آن (همراه با حجم و انقضا) دریافت شوند و بتوانید هر کدام را تست و اضافه کنید.">Add subscription URLs as groups to fetch nodes with quota & expiration info, benchmark across ISPs, and import into profiles.</p>
+      <p class="hint m0" data-fa="لینک‌های اشتراک را به عنوان گروه جدید اضافه کنید تا تمام تونل‌های داخل آن (همراه با حجم و انقضا) دریافت شوند و بتوانید هر کدام را تست و اضافه کنید.">Add subscription URLs as groups to fetch tunnels with quota & expiration info, benchmark across ISPs, and import into your V2Ray tunnels.</p>
       <div id="subGlobalBatchWrap" class="hidden" style="margin-top:10px">
         <div class="sub-batch-meta">
           <span><span data-fa="در حال تست">Testing</span> <span id="subGlobalBatchLabel" class="ltr"></span>…</span>
@@ -1469,11 +1469,11 @@
 
       <div class="card">
         <div class="card-head">
-          <h2 class="card-title" data-fa="مصرف و سرعت به تفکیک کانفیگ VPN">Usage & Live Rate by VPN Config</h2>
+          <h2 class="card-title" data-fa="مصرف و سرعت به تفکیک تونل VPN">Usage & Live Rate by VPN Tunnel</h2>
           <span id="stVpnSumBadge" class="badge b-ok ltr num">0 B</span>
         </div>
         <div id="statsProfilesList" class="stats-grid">
-          <div class="empty-state span-all" data-fa="در حال دریافت آمار کانفیگ‌ها…">Loading config telemetry…</div>
+          <div class="empty-state span-all" data-fa="در حال دریافت آمار تونل‌ها…">Loading tunnel telemetry…</div>
         </div>
       </div>
     </div>
@@ -1517,7 +1517,7 @@
           </h2>
           <span id="enabledIspsBadge" class="badge b-mute num">-</span>
         </div>
-        <p class="hint" data-fa="به‌صورت پیش‌فرض همه ISPها غیرفعال هستند. فقط ISPهایی که تیک بزنید در بخش ISP هر دستگاه نمایش داده می‌شوند و سوییچ خودکار بین آن‌ها انجام می‌گیرد. ISPهای تیک‌نخورده همچنان در تست سرعت مقایسه‌ای کانفیگ‌ها شرکت داده می‌شوند.">All ISPs are disabled by default. Checked ISPs appear in per-device routing selectors and auto-ISP failover. Unchecked ISPs are still included in the comparative speed test matrix.</p>
+        <p class="hint" data-fa="به‌صورت پیش‌فرض همه ISPها غیرفعال هستند. فقط ISPهایی که تیک بزنید در بخش ISP هر دستگاه نمایش داده می‌شوند و سوییچ خودکار بین آن‌ها انجام می‌گیرد. ISPهای تیک‌نخورده همچنان در تست سرعت مقایسه‌ای تونل‌ها شرکت داده می‌شوند.">All ISPs are disabled by default. Checked ISPs appear in per-device routing selectors and auto-ISP failover. Unchecked ISPs are still included in the comparative speed test matrix.</p>
         <div id="enabledIspsList" class="grid2 mb10">
           <div class="stat-box fs13 span-all" data-fa="در حال دریافت تنظیمات ISP…">Loading ISP settings…</div>
         </div>
@@ -1547,11 +1547,11 @@
         <div class="card-head wrap-row">
           <h2 class="card-title">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-            <span id="autoTestCardTitle" data-fa="تست خودکار دوره‌ای کانفیگ‌ها">Scheduled Auto-Test</span>
+            <span id="autoTestCardTitle" data-fa="تست خودکار دوره‌ای تونل‌ها">Scheduled Auto-Test</span>
           </h2>
           <span id="autoTestBadge" class="badge b-mute" data-fa="غیرفعال">Disabled</span>
         </div>
-        <p class="hint" data-fa="با تنظیم بازه زمانی، سرور لینوکس به صورت خودکار در پس‌زمینه (حتی با بسته بودن صفحه) تمام کانفیگ‌های VPN را روی همه ISPهای تعریف‌شده تست کرده و نتایج جدول مقایسه را به‌روز نگه می‌دارد.">When enabled, the Linux server runs background tests across all VPN profiles and configured ISPs on schedule—keeping the comparison matrix updated even when the console is closed.</p>
+        <p class="hint" data-fa="با تنظیم بازه زمانی، سرور لینوکس به صورت خودکار در پس‌زمینه (حتی با بسته بودن صفحه) تمام تونل‌های VPN را روی همه ISPهای تعریف‌شده تست کرده و نتایج جدول مقایسه را به‌روز نگه می‌دارد.">When enabled, the Linux server runs background tests across all VPN tunnels and configured ISPs on schedule—keeping the comparison matrix updated even when the console is closed.</p>
         <div class="row wrap-row mb10">
           <div class="flex1 minw180">
             <label for="autoTestInterval" class="stat-label" data-fa="بازه تکرار تست خودکار">Auto-Test Interval</label>
@@ -1868,11 +1868,11 @@
 <div id="editModal" class="modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
   <div class="modal">
     <div class="card-head">
-      <h2 id="modalTitle" class="card-title" data-fa="افزودن کانفیگ جدید">Add New Profile</h2>
+      <h2 id="modalTitle" class="card-title" data-fa="افزودن تونل جدید">Add New Tunnel</h2>
       <button id="btnCloseModal1" class="btn-sm btn-ghost" aria-label="Close" data-fa="بستن" data-fa-aria="بستن پنجره">Close</button>
     </div>
     <div class="mb10">
-      <label for="profNameInput" class="stat-label" data-fa="نام پروفایل (اختیاری — در صورت خالی بودن از نام کانفیگ ساخته می‌شود)">Profile Name (optional — derived from URI remark if empty)</label>
+      <label for="profNameInput" class="stat-label" data-fa="نام تونل (اختیاری — در صورت خالی بودن از نام لینک ساخته می‌شود)">Tunnel Name (optional — derived from URI remark if empty)</label>
       <input id="profNameInput" class="ltr" placeholder="e.g. MyServerVPN" data-fa-ph="مثلا MyServerVPN" autocomplete="off" spellcheck="false">
     </div>
     <div class="mb10">
@@ -1887,7 +1887,7 @@
       <textarea id="profContentInput" class="ltr" placeholder='{"outbounds":[...]} or vless://… or vmess://…' data-fa-ph='{"outbounds":[...]} یا vless://… یا vmess://…' spellcheck="false"></textarea>
     </div>
     <label class="chk-lbl mb12">
-      <input id="profApplyChk" type="checkbox" checked> <span data-fa="بلافاصله پس از ذخیره به عنوان پروفایل سراسری فعال شود">Activate as global default profile right after saving</span>
+      <input id="profApplyChk" type="checkbox" checked> <span data-fa="بلافاصله پس از ذخیره به عنوان تونل سراسری فعال شود">Activate as global default tunnel right after saving</span>
     </label>
     <div class="row">
       <button id="btnSaveProf" class="btn-primary flex1" data-fa="تست اعتبار و ذخیره">Validate &amp; Save</button>
@@ -1936,15 +1936,15 @@
       </div>
     </div>
     <div class="mb10">
-      <label class="stat-label" data-fa="کانفیگ V2Ray (در حالت VPN)">V2Ray Profile (in VPN mode)</label>
+      <label class="stat-label" data-fa="تونل V2Ray (در حالت VPN)">V2Ray Tunnel (in VPN mode)</label>
       <div id="devProfWrap">
         <input type="hidden" id="devProfInput" value="default">
       </div>
     </div>
     <div class="stat-box row between mb10" style="padding:8px 10px">
       <div style="min-width:0">
-        <div class="fs12 fw700" data-fa="سوییچ خودکار ISP برای این کانفیگ">Auto-Switch Best ISP for Selected Profile</div>
-        <div id="devModalAutoHint" class="stat-label m0" data-fa="در حالت VPN، بهترین ISP تست‌شده به صورت خودکار انتخاب و در تست‌های بعدی به‌روز می‌شود.">In VPN mode, automatically selects the highest-scoring ISP for this profile and updates after scheduled tests.</div>
+        <div class="fs12 fw700" data-fa="سوییچ خودکار ISP برای این تونل">Auto-Switch Best ISP for Selected Tunnel</div>
+        <div id="devModalAutoHint" class="stat-label m0" data-fa="در حالت VPN، بهترین ISP تست‌شده به صورت خودکار انتخاب و در تست‌های بعدی به‌روز می‌شود.">In VPN mode, automatically selects the highest-scoring ISP for this tunnel and updates after scheduled tests.</div>
       </div>
       <label class="switch" title="Auto-switch to best ISP" data-fa-title="سوییچ خودکار به بهترین ISP">
         <input id="devAutoIspInput" type="checkbox" aria-label="Auto-switch ISP" data-fa-aria="سوییچ خودکار ISP">
@@ -1954,11 +1954,11 @@
     <div class="cand-box mb10">
       <div class="row between">
         <div style="min-width:0">
-          <div class="fs12 fw700" data-fa="سوییچ خودکار روی بهترین کانفیگ + ISP">Auto-Switch Best Profile + ISP</div>
-          <div id="devModalAutoCfgHint" class="stat-label m0" data-fa="چند کانفیگ را تیک بزنید تا بهترین کانفیگ و بهترین ISP به‌طور خودکار فعال شود.">Select 2+ candidate profiles to automatically activate the best profile + ISP combo (15% hysteresis threshold).</div>
+          <div class="fs12 fw700" data-fa="سوییچ خودکار روی بهترین تونل + ISP">Auto-Switch Best Tunnel + ISP</div>
+          <div id="devModalAutoCfgHint" class="stat-label m0" data-fa="چند تونل را تیک بزنید تا بهترین تونل و بهترین ISP به‌طور خودکار فعال شود.">Select 2+ candidate tunnels to automatically activate the best tunnel + ISP combo (15% hysteresis threshold).</div>
         </div>
-        <label class="switch" title="Auto-switch between selected candidate profiles" data-fa-title="سوییچ خودکار بین کانفیگ‌های انتخاب‌شده">
-          <input id="devAutoCfgInput" type="checkbox" aria-label="Auto-switch best profile" data-fa-aria="سوییچ خودکار بهترین کانفیگ">
+        <label class="switch" title="Auto-switch between selected candidate tunnels" data-fa-title="سوییچ خودکار بین تونل‌های انتخاب‌شده">
+          <input id="devAutoCfgInput" type="checkbox" aria-label="Auto-switch best tunnel" data-fa-aria="سوییچ خودکار بهترین تونل">
           <span class="switch-track"></span>
         </label>
       </div>
@@ -2086,7 +2086,7 @@
       </div>
     </div>
     <div class="row">
-      <button id="btnSaveSubGroup" type="button" class="btn-primary flex1" data-fa="ذخیره و دریافت کانفیگ‌ها">Save &amp; Fetch Nodes</button>
+      <button id="btnSaveSubGroup" type="button" class="btn-primary flex1" data-fa="ذخیره و دریافت تونل‌ها">Save &amp; Fetch Tunnels</button>
       <button id="btnCloseSubModal2" type="button" class="btn-ghost" data-fa="انصراف">Cancel</button>
     </div>
   </div>
@@ -2132,9 +2132,9 @@
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
     <span data-fa="دستگاه‌ها">Devices</span>
   </button>
-  <button id="nav-profiles" data-tab="profiles" aria-label="Profiles &amp; Sites" data-fa-aria="کانفیگ و سایت‌ها">
+  <button id="nav-profiles" data-tab="profiles" aria-label="Tunnels &amp; Sites" data-fa-aria="تونل و سایت‌ها">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-    <span data-fa="کانفیگ‌ها">Profiles</span>
+    <span data-fa="تونل‌ها">Tunnels</span>
   </button>
   <button id="nav-v2ray" data-tab="v2ray" aria-label="Subscriptions" data-fa-aria="اشتراک‌ها">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
@@ -2368,9 +2368,9 @@ function applyNetworkConfigToUi(cfg) {
   const ispTitle = document.getElementById('ispCardTitle');
   if (ispTitle) ispTitle.textContent = T(`ISP Health & Testing (${ispCount} ISPs)`, `وضعیت و تست ${ispCount} سرویس‌دهنده (ISP)`);
   const mxTitle = document.getElementById('matrixCardTitle');
-  if (mxTitle) mxTitle.textContent = T(`Profile Comparison Matrix (${ispCount} ISPs)`, `جدول مقایسه کانفیگ‌ها روی ${ispCount} ISP`);
+  if (mxTitle) mxTitle.textContent = T(`Tunnel Comparison Matrix (${ispCount} ISPs)`, `جدول مقایسه تونل‌ها روی ${ispCount} ISP`);
   const atTitle = document.getElementById('autoTestCardTitle');
-  if (atTitle) atTitle.textContent = T(`Scheduled Auto-Test (${ispCount} ISPs)`, `تست خودکار دوره‌ای کانفیگ‌ها (${ispCount} ISP)`);
+  if (atTitle) atTitle.textContent = T(`Scheduled Auto-Test (${ispCount} ISPs)`, `تست خودکار دوره‌ای تونل‌ها (${ispCount} ISP)`);
   const atBtn = document.getElementById('btnRunAutoTestNow');
   if (atBtn) atBtn.textContent = T(`Run Auto-Test Across ${ispCount} ISPs`, `اجرای فوری تست دوره‌ای روی ${ispCount} ISP`);
 
@@ -3177,7 +3177,7 @@ function getProfileChoices() {
     {
       value: 'default',
       label: T(`Active Default (${activeDef})`, `پیش‌فرض فعال (${activeDef})`),
-      sub: T('Follows global active profile', 'همگام با کانفیگ فعال سراسری'),
+      sub: T('Follows global active tunnel', 'همگام با تونل فعال سراسری'),
       search: `default پیش فرض ${activeDef}`.toLowerCase()
     },
     ...profList.map(p => {
@@ -3224,7 +3224,7 @@ function renderPdropOptions(pdropEl, query='') {
   const choices = getProfileChoices();
   const shown = q ? choices.filter(c => c.search.includes(q)) : choices;
   if (!shown.length) {
-    optsEl.innerHTML = `<div class="pdrop-empty">${T('No matching profiles found', 'کانفیگی با این جستجو پیدا نشد')}</div>`;
+    optsEl.innerHTML = `<div class="pdrop-empty">${T('No matching tunnels found', 'تونلی با این جستجو پیدا نشد')}</div>`;
     return;
   }
   optsEl.innerHTML = shown.map(c => {
@@ -3300,7 +3300,7 @@ function renderCandProfilesHtml(selectedList, disabled, clsName='dev-cand') {
   const profList = (mtCache && mtCache.profiles && mtCache.profiles.length) ? mtCache.profiles : (lastProfiles || []);
   const selSet = new Set(Array.isArray(selectedList) ? selectedList : []);
   if (!profList.length) {
-    return `<div class="stat-label m0">${T('No profiles added yet', 'هنوز پروفایلی ثبت نشده است')}</div>`;
+    return `<div class="stat-label m0">${T('No tunnels added yet', 'هنوز تونلی ثبت نشده است')}</div>`;
   }
   return `<div class="cand-list">${profList.map(p => {
     const fn = p.filename;
@@ -3329,7 +3329,7 @@ function buildAutoIspHintText(mode, autoOn, best) {
       const spd = best.speed_mbps != null ? ` (${best.speed_mbps} Mbps)` : '';
       return T(`Current best: ${ISP_LABELS[best.isp] || best.isp}${spd}`, `بهترین فعلی: ${ISP_LABELS[best.isp] || best.isp}${spd}`);
     }
-    return T(`Awaiting first ${MATRIX_ISPS.length}-ISP test for this profile`, `در انتظار اولین تست ${MATRIX_ISPS.length} ISP برای این کانفیگ`);
+    return T(`Awaiting first ${MATRIX_ISPS.length}-ISP test for this tunnel`, `در انتظار اولین تست ${MATRIX_ISPS.length} ISP برای این تونل`);
   }
   if (best && best.isp) {
     return T(`Last test recommendation: ${ISP_LABELS[best.isp] || best.isp}`, `پیشنهاد تست قبلی: ${ISP_LABELS[best.isp] || best.isp}`);
@@ -3339,20 +3339,20 @@ function buildAutoIspHintText(mode, autoOn, best) {
 
 function buildAutoCfgHintText(mode, autoCfgOn, cands, winner) {
   if (mode === 'direct') return T('Active in VPN mode only', 'فقط در حالت VPN فعال است');
-  if (!cands.length) return T('Check 2 or more candidate profiles first', 'ابتدا ۲ یا چند کانفیگ را تیک بزنید');
+  if (!cands.length) return T('Check 2 or more candidate tunnels first', 'ابتدا ۲ یا چند تونل را تیک بزنید');
   if (autoCfgOn) {
     if (winner && winner.profile && winner.isp) {
       const pname = winner.profile.replace(/\.json$/i, '');
       const spd = winner.speed_mbps != null ? ` (${winner.speed_mbps} Mbps)` : '';
-      return T(`Auto-active (${cands.length} profiles) → ${pname} on ${ISP_LABELS[winner.isp] || winner.isp}${spd}`, `فعال خودکار بین ${cands.length} کانفیگ ← ${pname} روی ${ISP_LABELS[winner.isp] || winner.isp}${spd}`);
+      return T(`Auto-active (${cands.length} tunnels) → ${pname} on ${ISP_LABELS[winner.isp] || winner.isp}${spd}`, `فعال خودکار بین ${cands.length} تونل ← ${pname} روی ${ISP_LABELS[winner.isp] || winner.isp}${spd}`);
     }
-    return T(`Auto-switch (${cands.length} profiles) — awaiting ${MATRIX_ISPS.length}-ISP test`, `سوییچ خودکار بین ${cands.length} کانفیگ (در انتظار نتیجه تست ${MATRIX_ISPS.length} ISP)`);
+    return T(`Auto-switch (${cands.length} tunnels) — awaiting ${MATRIX_ISPS.length}-ISP test`, `سوییچ خودکار بین ${cands.length} تونل (در انتظار نتیجه تست ${MATRIX_ISPS.length} ISP)`);
   }
   if (winner && winner.profile && winner.isp) {
     const pname = winner.profile.replace(/\.json$/i, '');
-    return T(`${cands.length} selected (best: ${pname} on ${ISP_LABELS[winner.isp] || winner.isp})`, `${cands.length} کانفیگ انتخاب‌شده (برترین فعلی: ${pname} روی ${ISP_LABELS[winner.isp] || winner.isp})`);
+    return T(`${cands.length} selected (best: ${pname} on ${ISP_LABELS[winner.isp] || winner.isp})`, `${cands.length} تونل انتخاب‌شده (برترین فعلی: ${pname} روی ${ISP_LABELS[winner.isp] || winner.isp})`);
   }
-  return T(`${cands.length} selected — enable toggle to activate auto-switch`, `${cands.length} کانفیگ انتخاب‌شده — برای فعال‌سازی تیک سوییچ را بزنید`);
+  return T(`${cands.length} selected — enable toggle to activate auto-switch`, `${cands.length} تونل انتخاب‌شده — برای فعال‌سازی تیک سوییچ را بزنید`);
 }
 
 function setPdropValue(wrapEl, val) {
@@ -3542,7 +3542,7 @@ function renderDevices(devices) {
     const stateBadge = !d.enabled
       ? `<span class="badge b-mute">${T('Disabled (Bypass)', 'غیرفعال (عادی)')}</span>`
       : (d.mode === 'vpn'
-          ? `<span class="badge b-ok">VPN • ${esc(profLabel)} • ${esc(ISP_LABELS[d.isp] || d.isp)}${isAutoCfg ? T(' • Auto (Best Profile+ISP)', ' • خودکار (بهترین کانفیگ+ISP)') : (isAutoIsp ? T(' • Auto ISP', ' • ISP خودکار') : '')}${!bypassIran ? T(' • Full Tunnel', ' • کل ترافیک از تانل') : ''}</span>`
+          ? `<span class="badge b-ok">VPN • ${esc(profLabel)} • ${esc(ISP_LABELS[d.isp] || d.isp)}${isAutoCfg ? T(' • Auto (Best Tunnel+ISP)', ' • خودکار (بهترین تونل+ISP)') : (isAutoIsp ? T(' • Auto ISP', ' • ISP خودکار') : '')}${!bypassIran ? T(' • Full Tunnel', ' • کل ترافیک از تانل') : ''}</span>`
           : `<span class="badge b-info">${T('Direct', 'مستقیم')} • ${esc(ISP_LABELS[d.isp] || d.isp)}</span>`);
     const ipsList = (d.ips && d.ips.length) ? d.ips : [d.ip];
     const ipEsc = esc(d.ip);
@@ -3550,7 +3550,7 @@ function renderDevices(devices) {
     const ipsDispEsc = esc(ipsList.join(' · '));
     const nameEsc = esc(d.name);
     const pdropDisabled = (d.mode === 'direct') || (isAutoCfg && cands.length > 0);
-    const pdropHtml = renderPdropHtml(devProf, pdropDisabled, '', 'dev-prof', T(`Select V2Ray profile for ${d.name}`, `انتخاب کانفیگ V2Ray برای ${d.name}`));
+    const pdropHtml = renderPdropHtml(devProf, pdropDisabled, '', 'dev-prof', T(`Select V2Ray tunnel for ${d.name}`, `انتخاب تونل V2Ray برای ${d.name}`));
     const candGridHtml = renderCandProfilesHtml(cands, d.mode === 'direct', 'dev-cand');
     const rtObj = (liveRatesCache && liveRatesCache.devices && liveRatesCache.devices[d.name]) || null;
     const speedPillHtml = renderSpeedPillHtml(rtObj ? rtObj.total_bps : 0, `data-dev-rate="${nameEsc}"`);
@@ -3599,7 +3599,7 @@ function renderDevices(devices) {
             </select>
           </div>
           <div>
-            <label class="stat-label">${T('V2Ray Profile', 'کانفیگ V2Ray')}</label>
+            <label class="stat-label">${T('V2Ray Tunnel', 'تونل V2Ray')}</label>
             ${pdropHtml}
           </div>
         </div>
@@ -3609,7 +3609,7 @@ function renderDevices(devices) {
             <div class="fs12 fw700">${T('Auto-Switch Best ISP', 'سوییچ خودکار بهترین ISP')}</div>
             <div class="stat-label m0 dev-auto-hint">${esc(autoHintTxt)}</div>
           </div>
-          <label class="switch" title="${esc(T('Auto-select highest-scoring ISP for this profile', 'انتخاب خودکار بهترین ISP تست‌شده برای این کانفیگ'))}">
+          <label class="switch" title="${esc(T('Auto-select highest-scoring ISP for this tunnel', 'انتخاب خودکار بهترین ISP تست‌شده برای این تونل'))}">
             <input type="checkbox" class="dev-auto-isp" data-user-auto="${(isAutoIsp && !(isAutoCfg && cands.length > 0)) ? '1' : '0'}" ${isAutoIsp || (isAutoCfg && cands.length > 0) ? 'checked' : ''} ${(d.mode === 'direct' || (isAutoCfg && cands.length > 0)) ? 'disabled' : ''} aria-label="${esc(T(`Auto-switch ISP for ${d.name}`, `سوییچ خودکار ISP برای ${d.name}`))}">
             <span class="switch-track"></span>
           </label>
@@ -3619,13 +3619,13 @@ function renderDevices(devices) {
           <div class="row between">
             <div style="min-width:0">
               <div class="row wrap-row gap5">
-                <span class="fs12 fw700">${T('Auto-Switch Best Profile + ISP', 'سوییچ روی بهترین کانفیگ + ISP')}</span>
+                <span class="fs12 fw700">${T('Auto-Switch Best Tunnel + ISP', 'سوییچ روی بهترین تونل + ISP')}</span>
                 <span class="badge b-mute b-xs num" data-dev-cand-cnt>${T(`${cands.length} selected`, `${cands.length} انتخاب`)}</span>
               </div>
               <div class="stat-label m0 dev-autocfg-hint">${esc(autoCfgHintTxt)}</div>
             </div>
-            <label class="switch" title="${esc(T('Auto-select best profile and ISP among checked candidates', 'انتخاب خودکار بهترین کانفیگ و بهترین ISP بین گزینه‌های تیک‌خورده'))}">
-              <input type="checkbox" class="dev-auto-cfg" ${isAutoCfg ? 'checked' : ''} ${d.mode === 'direct' ? 'disabled' : ''} aria-label="${esc(T(`Auto-switch best profile for ${d.name}`, `سوییچ خودکار بهترین کانفیگ برای ${d.name}`))}">
+            <label class="switch" title="${esc(T('Auto-select best tunnel and ISP among checked candidates', 'انتخاب خودکار بهترین تونل و بهترین ISP بین گزینه‌های تیک‌خورده'))}">
+              <input type="checkbox" class="dev-auto-cfg" ${isAutoCfg ? 'checked' : ''} ${d.mode === 'direct' ? 'disabled' : ''} aria-label="${esc(T(`Auto-switch best tunnel for ${d.name}`, `سوییچ خودکار بهترین تونل برای ${d.name}`))}">
               <span class="switch-track"></span>
             </label>
           </div>
@@ -3769,7 +3769,7 @@ function openDevModal(editDev=null) {
   const profVal = isEdit ? (editDev.profile || 'default') : 'default';
   const wrap = document.getElementById('devProfWrap');
   if (wrap) {
-    wrap.innerHTML = renderPdropHtml(profVal, modeVal === 'direct', 'devProfInput', 'dev-prof', T('Select V2Ray profile', 'انتخاب کانفیگ V2Ray'));
+    wrap.innerHTML = renderPdropHtml(profVal, modeVal === 'direct', 'devProfInput', 'dev-prof', T('Select V2Ray tunnel', 'انتخاب تونل V2Ray'));
   }
   const candWrap = document.getElementById('devModalCandWrap');
   if (candWrap) {
@@ -3806,7 +3806,7 @@ async function saveNewDevice() {
     return;
   }
   if (auto_config && !auto_profiles.length) {
-    showToast(T('Select at least 1 profile for auto-switch', 'برای سوییچ خودکار روی بهترین کانفیگ، حداقل یک کانفیگ را تیک بزنید'), false);
+    showToast(T('Select at least 1 tunnel for auto-switch', 'برای سوییچ خودکار روی بهترین تونل، حداقل یک تونل را تیک بزنید'), false);
     return;
   }
   if (mode === 'direct' && isp === 'auto' && enabled) {
@@ -4294,9 +4294,9 @@ function renderMatrix(items) {
   if (!wrap || !sumEl) return;
   if (!items || !items.length) {
     sumEl.innerHTML = '';
-    wrap.innerHTML = `<div class="mx-empty">${T('No profiles available to compare.', 'پروفایلی برای مقایسه وجود ندارد.')}</div>`;
+    wrap.innerHTML = `<div class="mx-empty">${T('No tunnels available to compare.', 'تونلی برای مقایسه وجود ندارد.')}</div>`;
     const cntEl = document.getElementById('mxFilterCount');
-    if (cntEl) cntEl.textContent = T('0 profiles', '0 کانفیگ');
+    if (cntEl) cntEl.textContent = T('0 tunnels', '0 تونل');
     return;
   }
 
@@ -4374,12 +4374,12 @@ function renderMatrix(items) {
 
   const cntEl = document.getElementById('mxFilterCount');
   if (cntEl) cntEl.textContent = (prepared.length === items.length)
-    ? T(`${items.length} profiles`, `${items.length} کانفیگ`)
-    : T(`Showing ${prepared.length} of ${items.length} profiles`, `نمایش ${prepared.length} از ${items.length} کانفیگ`);
+    ? T(`${items.length} tunnels`, `${items.length} تونل`)
+    : T(`Showing ${prepared.length} of ${items.length} tunnels`, `نمایش ${prepared.length} از ${items.length} تونل`);
 
   if (!prepared.length) {
     sumEl.innerHTML = '';
-    wrap.innerHTML = `<div class="mx-empty">${T('No profiles match the selected filters.', 'هیچ کانفیگی با فیلترهای انتخابی مطابقت ندارد.')}</div>`;
+    wrap.innerHTML = `<div class="mx-empty">${T('No tunnels match the selected filters.', 'هیچ تونلی با فیلترهای انتخابی مطابقت ندارد.')}</div>`;
     return;
   }
 
@@ -4465,7 +4465,7 @@ function renderMatrix(items) {
     <table class="mx">
       <thead>
         <tr>
-          <th scope="col">${T('Profile', 'کانفیگ')}</th>
+          <th scope="col">${T('Tunnel', 'تونل')}</th>
           ${MATRIX_ISPS.map(k => `<th scope="col">${esc(ISP_LABELS[k])}</th>`).join('')}
         </tr>
       </thead>
@@ -4489,7 +4489,7 @@ function renderProfiles(items) {
   renderMatrix(items);
   const list = document.getElementById('profilesList');
   if (!items.length) {
-    list.innerHTML = `<div class="empty-state span-all">${T('No profiles added yet. Click "+ Add Profile" to import a URI or Xray JSON.', 'هیچ پروفایلی ثبت نشده است. با دکمه «+ افزودن کانفیگ جدید» یک لینک یا JSON وارد کنید.')}</div>`;
+    list.innerHTML = `<div class="empty-state span-all">${T('No tunnels added yet. Click "+ Add Tunnel" to import a URI or Xray JSON.', 'هیچ تونلی ثبت نشده است. با دکمه «+ افزودن تونل جدید» یک لینک یا JSON وارد کنید.')}</div>`;
     return;
   }
   list.innerHTML = items.map(p => {
@@ -4543,7 +4543,7 @@ function renderProfiles(items) {
           </button>
           <div class="row gap5">
             <button class="btn-sm flex1" data-act="rename" data-fn="${fn}">${T('Rename', 'تغییر نام')}</button>
-            ${!p.active ? `<button class="btn-sm btn-err" data-act="delete" data-fn="${fn}" title="${esc(T('Delete profile', 'حذف پروفایل'))}" aria-label="${esc(T(`Delete ${p.name}`, `حذف ${p.name}`))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>` : ''}
+            ${!p.active ? `<button class="btn-sm btn-err" data-act="delete" data-fn="${fn}" title="${esc(T('Delete tunnel', 'حذف تونل'))}" aria-label="${esc(T(`Delete ${p.name}`, `حذف ${p.name}`))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>` : ''}
           </div>
         </div>
       </article>
@@ -4758,7 +4758,7 @@ async function runAutoTestNow() {
   try {
     const d = await api('/api/auto-test/run', {method: 'POST', body: '{}'});
     renderAutoTestUi(d);
-    showToast(T(`Testing all profiles across ${MATRIX_ISPS.length} ISPs in background`, `تست همه‌ی کانفیگ‌ها روی ${MATRIX_ISPS.length} ISP در پس‌زمینه شروع شد`));
+    showToast(T(`Testing all tunnels across ${MATRIX_ISPS.length} ISPs in background`, `تست همه‌ی تونل‌ها روی ${MATRIX_ISPS.length} ISP در پس‌زمینه شروع شد`));
     autoTestPollTimer = setTimeout(() => syncAutoTestStatus(false), 1500);
   } catch (e) {
     showToast(e.message, false);
@@ -5149,7 +5149,7 @@ function syncSubFilterUi(gid, shownCount=null) {
   const cntVal = shownCount == null ? getSubFilteredShown(g).length : shownCount;
   const totVal = (g.items || []).length;
   const cntEl = card.querySelector('[data-sub-cnt]');
-  if (cntEl) cntEl.textContent = T(`Showing ${cntVal} of ${totVal} nodes`, `نمایش ${cntVal} از ${totVal} کانفیگ`);
+  if (cntEl) cntEl.textContent = T(`Showing ${cntVal} of ${totVal} tunnels`, `نمایش ${cntVal} از ${totVal} تونل`);
   const resetBtn = card.querySelector('[data-subact="resetflt"]');
   if (resetBtn) resetBtn.classList.toggle('hidden', !hasSubActiveFilters(gid));
 }
@@ -5161,7 +5161,7 @@ function getSubRowTestLabel() {
 function buildSubRowsHtml(g, shown) {
   const gIdEsc = esc(g.id);
   const rowTestLbl = getSubRowTestLabel();
-  if (!shown.length) return `<div class="empty-state">${T('No matching nodes found.', 'کانفیگی با این فیلتر یافت نشد.')}</div>`;
+  if (!shown.length) return `<div class="empty-state">${T('No matching tunnels found.', 'تونلی با این فیلتر یافت نشد.')}</div>`;
   return shown.map(it => {
     const uidEsc = esc(it.uid);
     const uriEsc = esc(it.uri);
@@ -5319,7 +5319,7 @@ function renderSubsGroups(groups) {
           <div style="min-width:0">
             <div class="row wrap-row gap5">
               <h3 class="card-title ltr" style="overflow-wrap:anywhere">${esc(g.name)}</h3>
-              <span class="badge b-info num">${T(`${items.length} nodes`, `${items.length} کانفیگ`)}</span>
+              <span class="badge b-info num">${T(`${items.length} tunnels`, `${items.length} تونل`)}</span>
               ${g.fetched_via ? `<span class="badge b-mute ltr">${esc(g.fetched_via)}</span>` : ''}
             </div>
             <div class="stat-label ltr num m0">${esc(urlHost)} · ${T('Updated:', 'بروزرسانی:')} ${esc(fmtSubTime(g.updated_at))}</div>
@@ -5336,7 +5336,7 @@ function renderSubsGroups(groups) {
 
         <div class="mx-toolbar m0">
           <div class="mx-toolbar-grid">
-            <input class="sub-search" data-gid="${gIdEsc}" value="${esc(subSearchMap[g.id] || '')}" placeholder="${esc(T('Search (name, host, protocol…)', 'جستجو (نام، آدرس، پروتکل…)'))}" autocomplete="off" aria-label="${esc(T('Search nodes in this group', 'جستجو بین کانفیگ‌های این گروه'))}">
+            <input class="sub-search" data-gid="${gIdEsc}" value="${esc(subSearchMap[g.id] || '')}" placeholder="${esc(T('Search (name, host, protocol…)', 'جستجو (نام، آدرس، پروتکل…)'))}" autocomplete="off" aria-label="${esc(T('Search tunnels in this group', 'جستجو بین تونل‌های این گروه'))}">
             <select class="sub-flt-proto" data-gid="${gIdEsc}" aria-label="${esc(T('Filter protocol', 'فیلتر پروتکل'))}">${protoOpts}</select>
             <select class="sub-flt-country" data-gid="${gIdEsc}" aria-label="${esc(T('Filter country', 'فیلتر کشور'))}">${countryOpts}</select>
             <select class="sub-flt-status" data-gid="${gIdEsc}" aria-label="${esc(T('Filter status', 'فیلتر وضعیت'))}">
@@ -5348,18 +5348,18 @@ function renderSubsGroups(groups) {
               <option value="untested"${statusCur === 'untested' ? ' selected' : ''}>${T('Untested', 'تست‌نشده‌ها')}</option>
               <option value="failed"${statusCur === 'failed' ? ' selected' : ''}>${T('Failed / Timeout', 'ناموفق / تایم‌اوت')}</option>
             </select>
-            <select class="sub-sort" data-gid="${gIdEsc}" aria-label="${esc(T('Sort nodes', 'مرتب‌سازی کانفیگ‌ها'))}">
+            <select class="sub-sort" data-gid="${gIdEsc}" aria-label="${esc(T('Sort tunnels', 'مرتب‌سازی تونل‌ها'))}">
               <option value="default"${sortCur === 'default' ? ' selected' : ''}>${T('Sort: Sub Order', 'مرتب: ترتیب اشتراک')}</option>
               <option value="speed"${sortCur === 'speed' ? ' selected' : ''}>${T('Sort: Fastest Speed', 'مرتب: بیشترین سرعت')}</option>
               <option value="ping"${sortCur === 'ping' ? ' selected' : ''}>${T('Sort: Lowest Ping', 'مرتب: کمترین پینگ')}</option>
               <option value="quality"${sortCur === 'quality' ? ' selected' : ''}>${T('Sort: Highest IP Quality', 'مرتب: بالاترین کیفیت IP')}</option>
-              <option value="name"${sortCur === 'name' ? ' selected' : ''}>${T('Sort: Node Name', 'مرتب: نام کانفیگ')}</option>
+              <option value="name"${sortCur === 'name' ? ' selected' : ''}>${T('Sort: Tunnel Name', 'مرتب: نام تونل')}</option>
               <option value="protocol"${sortCur === 'protocol' ? ' selected' : ''}>${T('Sort: Protocol', 'مرتب: پروتکل')}</option>
               <option value="added"${sortCur === 'added' ? ' selected' : ''}>${T('Sort: Added First', 'مرتب: اضافه‌شده‌ها اول')}</option>
             </select>
           </div>
           <div class="row between wrap-row mt6">
-            <span class="badge b-mute num" data-sub-cnt>${T(`Showing ${shown.length} of ${items.length} nodes`, `نمایش ${shown.length} از ${items.length} کانفیگ`)}</span>
+            <span class="badge b-mute num" data-sub-cnt>${T(`Showing ${shown.length} of ${items.length} tunnels`, `نمایش ${shown.length} از ${items.length} تونل`)}</span>
             <button type="button" class="btn-ghost btn-xs ${hasFlt ? '' : 'hidden'}" data-subact="resetflt" data-gid="${gIdEsc}">${T('Reset Filters', 'پاک‌کردن فیلترها')}</button>
           </div>
         </div>
@@ -5374,7 +5374,7 @@ function renderSubsGroups(groups) {
 
         <div id="subBatchBarWrap" class="${subBatchTesting ? '' : 'hidden'}">
           <div class="sub-batch-meta">
-            <span>${T('Batch-testing selected nodes', 'در حال تست دسته‌جمعی کانفیگ‌های انتخاب‌شده')}<span id="subBatchGrpTxt" class="ltr">${esc(batchGrpLabel)}</span>…</span>
+            <span>${T('Batch-testing selected tunnels', 'در حال تست دسته‌جمعی تونل‌های انتخاب‌شده')}<span id="subBatchGrpTxt" class="ltr">${esc(batchGrpLabel)}</span>…</span>
             <span id="subBatchBarTxt" class="ltr num">${T(`${subBatchDone} / ${subBatchTotal} (${batchPct}%)`, `${subBatchDone} از ${subBatchTotal} (${batchPct}%)`)}</span>
           </div>
           <div class="bar-track m0"><div id="subBatchBarFill" class="bar-fill" style="width:${batchPct}%"></div></div>
@@ -5443,7 +5443,7 @@ async function saveSubGroup() {
     showToast(e.message, false);
   } finally {
     btn.disabled = false;
-    btn.textContent = T('Save & Fetch Nodes', 'ذخیره و دریافت کانفیگ‌ها');
+    btn.textContent = T('Save & Fetch Tunnels', 'ذخیره و دریافت تونل‌ها');
   }
 }
 
@@ -5453,7 +5453,7 @@ async function refreshSubGroup(gid, btnEl=null) {
   try {
     const groups = await api('/api/subs/refresh', {method: 'POST', body: JSON.stringify({id: gid})});
     renderSubsGroups(groups);
-    showToast(T('Group nodes updated', 'کانفیگ‌های گروه بروزرسانی شدند'));
+    showToast(T('Group tunnels updated', 'تونل‌های گروه بروزرسانی شدند'));
   } catch (e) {
     showToast(e.message, false);
     loadSubsGroups(false);
@@ -5490,7 +5490,7 @@ async function deleteSubGroup(gid) {
   const grp = subsGroupsCache.find(g => g.id === gid);
   const ok = await askConfirm(
     T('Delete Subscription Group', 'حذف گروه اشتراک'),
-    T(`Delete group "${grp ? grp.name : gid}"? Profiles already imported into your Profiles list will not be removed.`, `آیا گروه «${grp ? grp.name : gid}» حذف شود؟ (کانفیگ‌هایی که قبلاً به لیست اصلی اضافه کرده‌اید حذف نمی‌شوند)`),
+    T(`Delete group "${grp ? grp.name : gid}"? Tunnels already imported into your Tunnels list will not be removed.`, `آیا گروه «${grp ? grp.name : gid}» حذف شود؟ (تونل‌هایی که قبلاً به لیست اصلی اضافه کرده‌اید حذف نمی‌شوند)`),
     T('Delete Group', 'حذف گروه')
   );
   if (!ok) return;
@@ -5506,7 +5506,7 @@ async function deleteSubGroup(gid) {
 
 async function importSubItems(itemsList, btnEl=null) {
   if (!itemsList || !itemsList.length) {
-    showToast(T('Select at least one node first', 'حداقل یک کانفیگ را تیک بزنید'), false);
+    showToast(T('Select at least one tunnel first', 'حداقل یک تونل را تیک بزنید'), false);
     return;
   }
   const origHtml = btnEl ? btnEl.innerHTML : '';
@@ -5518,7 +5518,7 @@ async function importSubItems(itemsList, btnEl=null) {
     });
     if (d.groups) renderSubsGroups(d.groups);
     const addedCnt = (d.added || []).length;
-    showToast(addedCnt === 1 ? T(`Added ${d.added[0].replace(/\.json$/i, '')} to Profiles`, `کانفیگ ${d.added[0].replace(/\.json$/i, '')} به فهرست کانفیگ‌ها اضافه شد`) : T(`${addedCnt} nodes imported into Profiles`, `${addedCnt} کانفیگ با موفقیت به فهرست کانفیگ‌ها اضافه شدند`));
+    showToast(addedCnt === 1 ? T(`Added ${d.added[0].replace(/\.json$/i, '')} to Tunnels`, `تونل ${d.added[0].replace(/\.json$/i, '')} به فهرست تونل‌ها اضافه شد`) : T(`${addedCnt} tunnels imported`, `${addedCnt} تونل با موفقیت به فهرست تونل‌ها اضافه شدند`));
     loadProfiles();
     if (mtCache) loadMtOverview();
   } catch (e) {
@@ -5642,7 +5642,7 @@ async function runSubBatchQueue(targets, gid, label) {
   showToast(
     wasAborted
       ? T(`Batch test stopped (${subBatchDone}/${subBatchTotal} tested)`, `تست دسته‌جمعی متوقف شد (${subBatchDone} از ${subBatchTotal} تست شد)`)
-      : T(`Batch test complete: ${okCount}/${subBatchTotal} online`, `تست کامل شد: ${okCount} از ${subBatchTotal} کانفیگ متصل شد`),
+      : T(`Batch test complete: ${okCount}/${subBatchTotal} online`, `تست کامل شد: ${okCount} از ${subBatchTotal} تونل متصل شد`),
     okCount > 0 || !wasAborted
   );
 }
@@ -5652,7 +5652,7 @@ async function testSelectedSubUids(gid) {
   const g = subsGroupsCache.find(x => x.id === gid);
   const targets = getGroupSelectedItems(g);
   if (!targets.length) {
-    showToast(T('Select at least one node first', 'حداقل یک کانفیگ را تیک بزنید'), false);
+    showToast(T('Select at least one tunnel first', 'حداقل یک تونل را تیک بزنید'), false);
     return;
   }
   await runSubBatchQueue(targets, gid, g ? g.name : '');
@@ -5670,7 +5670,7 @@ async function testAllSubsConfigs() {
     }
   }
   if (!targets.length) {
-    showToast(T('No subscription nodes available to test', 'هیچ کانفیگی در اشتراک‌ها برای تست وجود ندارد'), false);
+    showToast(T('No subscription tunnels available to test', 'هیچ تونلی در اشتراک‌ها برای تست وجود ندارد'), false);
     return;
   }
   await runSubBatchQueue(targets, '', T('All Groups', 'کل اشتراک‌ها'));
@@ -5759,7 +5759,7 @@ function renderStatsTab(d) {
   const profTotSum = Math.max(1, profs.reduce((a, x) => a + Number(x.total_bytes || 0), 0));
   const profsEl = document.getElementById('statsProfilesList');
   if (!profs.length) {
-    profsEl.innerHTML = `<div class="empty-state span-all">${T('No profile traffic recorded yet.', 'هنوز مصرف کانفیگی ثبت نشده است.')}</div>`;
+    profsEl.innerHTML = `<div class="empty-state span-all">${T('No tunnel traffic recorded yet.', 'هنوز مصرف تونلی ثبت نشده است.')}</div>`;
   } else {
     profsEl.innerHTML = profs.map(x => {
       const share = x.total_bytes ? Math.round((Number(x.total_bytes || 0) / profTotSum) * 100) : 0;
@@ -6466,7 +6466,7 @@ async function mergeDefaultDirectSites() {
 
 async function applyProfile(name) {
   try {
-    showToast(T('Applying profile…', 'در حال اعمال پروفایل…'));
+    showToast(T('Applying tunnel…', 'در حال اعمال تونل…'));
     const res = await api('/api/profile/apply', {method: 'POST', body: JSON.stringify({name})});
     if (res.ok) showToast(T(`Activated | IP: ${res.ip} (${res.latency_ms}ms)`, `فعال شد | IP: ${res.ip} (${res.latency_ms}ms)`));
     else showToast(T('Activated, but IP check timed out', 'فعال شد ولی تست IP تایم‌اوت داد'), false);
@@ -6621,7 +6621,7 @@ async function testAllProfiles() {
     } else if (switchedAll.length) {
       notifyAutoSwitched(switchedAll);
     } else {
-      showToast(T(`All profiles compared across ${MATRIX_ISPS.length} ISPs`, `مقایسه کامل همه‌ی کانفیگ‌ها روی ${MATRIX_ISPS.length} ISP انجام شد`), true);
+      showToast(T(`All tunnels compared across ${MATRIX_ISPS.length} ISPs`, `مقایسه کامل همه‌ی تونل‌ها روی ${MATRIX_ISPS.length} ISP انجام شد`), true);
     }
   } finally {
     matrixRunning = false;
@@ -6634,7 +6634,7 @@ async function testAllProfiles() {
 }
 
 function openAddModal() {
-  document.getElementById('modalTitle').textContent = T('Add New Profile', 'افزودن کانفیگ جدید');
+  document.getElementById('modalTitle').textContent = T('Add New Tunnel', 'افزودن تونل جدید');
   const inp = document.getElementById('profNameInput');
   inp.value = '';
   inp.disabled = false;
@@ -6647,7 +6647,7 @@ function openAddModal() {
 async function openEditModal(name) {
   try {
     const d = await api('/api/profile?name=' + encodeURIComponent(name));
-    document.getElementById('modalTitle').textContent = T('Edit Profile: ', 'ویرایش پروفایل: ') + d.name;
+    document.getElementById('modalTitle').textContent = T('Edit Tunnel: ', 'ویرایش تونل: ') + d.name;
     const inp = document.getElementById('profNameInput');
     inp.value = d.name;
     inp.disabled = true;
@@ -6696,7 +6696,7 @@ async function saveProfile() {
     closeModal();
     delete testCache[data.filename];
     delete matrixCache[data.filename];
-    showToast(T(`Profile ${data.filename} saved`, `پروفایل ${data.filename} ذخیره شد`));
+    showToast(T(`Tunnel ${data.filename} saved`, `تونل ${data.filename} ذخیره شد`));
     await loadProfiles();
     if (mtCache) loadMtOverview();
   } catch (e) {
@@ -6709,7 +6709,7 @@ async function saveProfile() {
 
 async function renameProfile(oldName) {
   const base = oldName.replace(/\.json$/i, '');
-  const newName = prompt(T('New profile name (ASCII letters, digits, - and _):', 'نام جدید پروفایل (فقط حروف انگلیسی، عدد، - و _):'), base);
+  const newName = prompt(T('New tunnel name (ASCII letters, digits, - and _):', 'نام جدید تونل (فقط حروف انگلیسی، عدد، - و _):'), base);
   if (!newName || newName.trim() === base) return;
   try {
     const res = await api('/api/profile/rename', {
@@ -6724,7 +6724,7 @@ async function renameProfile(oldName) {
       testCache[res.filename] = testCache[oldName];
       delete testCache[oldName];
     }
-    showToast(T('Profile renamed', 'نام پروفایل تغییر کرد'));
+    showToast(T('Tunnel renamed', 'نام تونل تغییر کرد'));
     await loadProfiles();
     if (mtCache) loadMtOverview();
   } catch (e) {
@@ -6734,16 +6734,16 @@ async function renameProfile(oldName) {
 
 async function deleteProfile(name) {
   const ok = await askConfirm(
-    T('Delete Profile', 'حذف پروفایل'),
-    T(`Delete profile "${name}"? This cannot be undone.`, `آیا از حذف پروفایل «${name}» مطمئن هستید؟ این عملیات غیرقابل بازگشت است.`),
-    T('Delete Profile', 'حذف پروفایل')
+    T('Delete Tunnel', 'حذف تونل'),
+    T(`Delete tunnel "${name}"? This cannot be undone.`, `آیا از حذف تونل «${name}» مطمئن هستید؟ این عملیات غیرقابل بازگشت است.`),
+    T('Delete Tunnel', 'حذف تونل')
   );
   if (!ok) return;
   try {
     await api('/api/profile/delete', {method: 'POST', body: JSON.stringify({name})});
     delete testCache[name];
     delete matrixCache[name];
-    showToast(T('Profile deleted', 'پروفایل حذف شد'));
+    showToast(T('Tunnel deleted', 'تونل حذف شد'));
     await loadProfiles();
     if (mtCache) loadMtOverview();
   } catch (e) {
@@ -7382,7 +7382,7 @@ document.getElementById('devicesList').addEventListener('click', async e => {
     const bypass_iran = (mode === 'vpn') ? (bypassChk ? bypassChk.checked : true) : true;
     const comment = btn.dataset.name;
     if (auto_config && !auto_profiles.length) {
-      showToast(T('Select at least one profile for best-profile auto-switch', 'برای سوییچ خودکار روی بهترین کانفیگ، حداقل یک کانفیگ را تیک بزنید'), false);
+      showToast(T('Select at least one tunnel for best-tunnel auto-switch', 'برای سوییچ خودکار روی بهترین تونل، حداقل یک تونل را تیک بزنید'), false);
       return;
     }
     if (mode === 'direct' && isp === 'auto' && enabled) {
