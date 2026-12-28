@@ -16,7 +16,7 @@
     "main_name": "MikroTik Main",
     "main_host": "192.168.10.1",
     "ssh_port": 22,
-    "ssh_user": "anytunnel",
+    "ssh_user": "AnyTunnel",
     "ap_enabled": false,
     "ap_name": "MikroTik Wi-Fi AP",
     "ap_host": "",

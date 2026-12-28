@@ -266,7 +266,7 @@ class AnyTunnelTests(unittest.TestCase):
                         json.dump(SAMPLE_CLIENT_CFG, f)
                 srv.PROFILES_DIR = tmpdir
                 store = {
-                    "192.168.4.185": {
+                    "192.168.20.85": {
                         "mode": "vpn",
                         "profile": "ProfA.json",
                         "isp": "adsl",
@@ -274,12 +274,12 @@ class AnyTunnelTests(unittest.TestCase):
                         "auto_isp": True,
                         "auto_config": True,
                         "auto_profiles": ["ProfA.json", "ProfB.json"],
-                        "comment": "MacBook",
+                        "comment": "Workstation",
                     }
                 }
                 mt_cmds = []
                 reapplied = []
-                srv._auto_switch_last_ts["192.168.4.185"] = _time.monotonic()
+                srv._auto_switch_last_ts["192.168.20.85"] = _time.monotonic()
                 srv.load_enabled_isps = lambda: ["adsl", "mobinnet"]
                 srv.load_device_routes = lambda: {k: dict(v) for k, v in store.items()}
                 srv.save_device_routes = lambda d: (store.clear(), store.update(d))
@@ -297,7 +297,7 @@ class AnyTunnelTests(unittest.TestCase):
                     {"tunnel_ok": True, "speed_mbps": 27.5, "tunnel_ms": 500},
                 )
                 srv.ISP_INFO["adsl"] = {"id": "adsl", "label": "ADSL", "bind_ip": "192.168.10.11", "gw_ip": "192.168.1.1", "gw_mark": "GW_ADSL", "vpn_mark": "VPN_ADSL"}
-                srv.ISP_INFO["mobinnet"] = {"id": "mobinnet", "label": "Mobinnet", "bind_ip": "192.168.10.12", "gw_ip": "192.168.4.80", "gw_mark": "GW_Mobinnet", "vpn_mark": "VPN_Mobinnet"}
+                srv.ISP_INFO["mobinnet"] = {"id": "mobinnet", "label": "Mobinnet", "bind_ip": "192.168.10.12", "gw_ip": "192.168.2.1", "gw_mark": "GW_Mobinnet", "vpn_mark": "VPN_Mobinnet"}
                 srv.MODE_ISP_TO_MARK[("vpn", "adsl")] = "VPN_ADSL"
                 srv.MODE_ISP_TO_MARK[("vpn", "mobinnet")] = "VPN_Mobinnet"
                 srv.mt_ssh = lambda cmd, **kw: mt_cmds.append(cmd) or ""
@@ -310,7 +310,7 @@ class AnyTunnelTests(unittest.TestCase):
                 # Post-speed-test forced reconcile must STILL hold config switch when gain is <15% (25 -> 27.5 = +10%)
                 sw_below_15 = srv.reconcile_auto_isp_devices(force=True)
                 self.assertEqual(sw_below_15, [])
-                self.assertEqual(store["192.168.4.185"]["profile"], "ProfA.json")
+                self.assertEqual(store["192.168.20.85"]["profile"], "ProfA.json")
 
                 # Once candidate config is >=15% faster (25 -> 29.0 = +16%), forced reconcile switches immediately despite cooldown
                 srv.get_best_config_and_isp = lambda proffs, online_isps=None, allowed_isps=None: (
@@ -320,9 +320,9 @@ class AnyTunnelTests(unittest.TestCase):
                 )
                 sw_forced = srv.reconcile_auto_isp_devices(force=True)
                 self.assertEqual(len(sw_forced), 1)
-                self.assertEqual(store["192.168.4.185"]["profile"], "ProfB.json")
-                self.assertEqual(store["192.168.4.185"]["isp"], "mobinnet")
-                self.assertEqual(sw_forced[0]["comment"], "MacBook")
+                self.assertEqual(store["192.168.20.85"]["profile"], "ProfB.json")
+                self.assertEqual(store["192.168.20.85"]["isp"], "mobinnet")
+                self.assertEqual(sw_forced[0]["comment"], "Workstation")
                 self.assertTrue(mt_cmds and "VPN_Mobinnet" in mt_cmds[0])
                 self.assertEqual(len(reapplied), 1)
         finally:
@@ -433,6 +433,9 @@ class AnyTunnelTests(unittest.TestCase):
                 bad["isps"][0]["tun_name"] = "tun-waytoolongname16"
                 with self.assertRaises(ValueError):
                     srv.validate_network_config(bad)
+
+                # Default branding must stay AnyTunnel
+                self.assertEqual(srv.DEFAULT_NETWORK_CONFIG["gateway"]["name"], "AnyTunnel")
         finally:
             srv.NETWORK_CONFIG_FILE = orig_file
             srv.ENABLED_ISPS_FILE = orig_en

@@ -2,11 +2,20 @@
 
 All notable changes to **AnyTunnel** are documented in this file.
 
+## [1.2.0] - 2026-12-28
+
+### Added & Changed
+- **Official Rename to `AnyTunnel`**: Standardized project naming across the repository, default gateway config, unit tests, installer, and documentation.
+- **Dedicated Configuration View (`Settings → Configuration`)**: Reorganized the Settings tab into a clean primary Settings & Schedule view (`Enabled ISPs`, `Manual Night-Links`, `Auto-Test`, `Language`, `Password`) and a dedicated **Configuration** sub-view (`Network, MikroTik Routers & ISPs`, `AbuseIPDB API v2`, and `Server Ports & Endpoints`).
+- **Full Bilingual Web Console (English Default + Persian RTL Toggle)**: Made `en` (`LTR`) the default console language for international users while keeping complete Persian (`fa`, `RTL`) translations selectable anytime via the header switcher or Settings.
+- **Comprehensive English Setup & MikroTik Guide (`docs/SETUP_AND_MIKROTIK_GUIDE.md`)**: Documented clean Linux installation, PEM RSA SSH keys for RouterOS v6 & v7, IPIP tunnels, FastTrack exclusions, No-NAT rules, multi-subnet/VLAN modems, and troubleshooting.
+- **Environment Overrides & CI Checks**: Added `AnyTunnel_DATA_DIR`, `AnyTunnel_PROFILES_DIR`, `AnyTunnel_ACTIVE_MARKER`, `AnyTunnel_NETWORK_CONFIG`, `AnyTunnel_HTML_FILE`, `AnyTunnel_LISTEN_HOST`, and `AnyTunnel_PORT`; added duplicate HTML ID validation, JSON config validation, and Python 3.10/3.12 CI matrix.
+
 ## [1.1.0] - 2026-12-28
 
 ### Added
 - **Full Dynamic Network, MikroTik & ISP Configuration (`network-config.json`)**:
-  - Added a complete Web Console editor under **Settings → Network, MikroTik & ISPs** to define Linux gateway IP/NIC/ports, MikroTik main SSH host/port/user, optional Wi-Fi AP router & timezone, optional Night-Link interfaces, and 1–16 custom ISPs across independent subnets.
+  - Added a complete Web Console editor to define Linux gateway IP/NIC/ports, MikroTik main SSH host/port/user, optional Wi-Fi AP router & timezone, optional Night-Link interfaces, and 1–16 custom ISPs across independent subnets.
   - Added `GET/POST /api/settings/network` and `POST /api/settings/network/test-ssh`, live **RouterOS script generator**, and one-click **Save & Apply** (`xray-apply` + `v2ray-tproxy.service`).
   - Updated `scripts/xray-apply`, `scripts/v2ray-tproxy.sh`, and `scripts/install.sh` to load topology dynamically and auto-detect host LAN settings during fresh installs.
 - **Immediate Post-Speed-Test Auto-Switch with 15% Config Hysteresis**:

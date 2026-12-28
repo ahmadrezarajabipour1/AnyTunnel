@@ -29,32 +29,33 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-PROFILES_DIR = "/usr/local/etc/xray/profiles"
-ACTIVE_MARKER = "/usr/local/etc/xray/.active_profile"
-AUTH_FILE = "/opt/xray-panel/data/auth.json"
-SESSIONS_FILE = "/opt/xray-panel/data/sessions.json"
-DEVICE_ROUTES_FILE = "/opt/xray-panel/data/device-routes.json"
-AUTO_TEST_FILE = "/opt/xray-panel/data/auto-test.json"
-DIRECT_SITES_FILE = "/opt/xray-panel/data/direct-sites.json"
-ENABLED_ISPS_FILE = "/opt/xray-panel/data/enabled-isps.json"
-NETWORK_CONFIG_FILE = os.environ.get("ANYTUNNEL_NETWORK_CONFIG", "/opt/xray-panel/data/network-config.json")
-ABUSEIPDB_FILE = "/opt/xray-panel/data/abuseipdb.json"
-SUBS_FILE = "/opt/xray-panel/data/v2ray-subs.json"
-STATS_DB_FILE = "/opt/xray-panel/data/stats.db"
+DATA_DIR = os.environ.get("AnyTunnel_DATA_DIR", "/opt/xray-panel/data")
+PROFILES_DIR = os.environ.get("AnyTunnel_PROFILES_DIR", "/usr/local/etc/xray/profiles")
+ACTIVE_MARKER = os.environ.get("AnyTunnel_ACTIVE_MARKER", "/usr/local/etc/xray/.active_profile")
+AUTH_FILE = os.path.join(DATA_DIR, "auth.json")
+SESSIONS_FILE = os.path.join(DATA_DIR, "sessions.json")
+DEVICE_ROUTES_FILE = os.path.join(DATA_DIR, "device-routes.json")
+AUTO_TEST_FILE = os.path.join(DATA_DIR, "auto-test.json")
+DIRECT_SITES_FILE = os.path.join(DATA_DIR, "direct-sites.json")
+ENABLED_ISPS_FILE = os.path.join(DATA_DIR, "enabled-isps.json")
+NETWORK_CONFIG_FILE = os.environ.get("ANYTUNNEL_NETWORK_CONFIG") or os.path.join(DATA_DIR, "network-config.json")
+ABUSEIPDB_FILE = os.path.join(DATA_DIR, "abuseipdb.json")
+SUBS_FILE = os.path.join(DATA_DIR, "v2ray-subs.json")
+STATS_DB_FILE = os.path.join(DATA_DIR, "stats.db")
 ALLOWED_AUTO_INTERVALS = (0, 5, 10, 15, 30, 60, 120)
-MT_KEY = "/opt/xray-panel/data/mt_id_rsa"
-MT_KNOWN_HOSTS = "/opt/xray-panel/data/known_hosts"
+MT_KEY = os.path.join(DATA_DIR, "mt_id_rsa")
+MT_KNOWN_HOSTS = os.path.join(DATA_DIR, "known_hosts")
 MT_HOST = "192.168.10.1"
 MT_AP_HOST = ""
 MT_PORT = "22"
-MT_USER = "anytunnel"
+MT_USER = "AnyTunnel"
 LAN_DNS_IP = "192.168.10.10"
 TPROXY_PORT = 12345
 SOCKS_PORT = 30808
 XRAY_API_PORT = 10085
-HTML_FILE = "/opt/xray-panel/index.html"
-LISTEN_HOST = "0.0.0.0"
-LISTEN_PORT = 8080
+HTML_FILE = os.environ.get("AnyTunnel_HTML_FILE", "/opt/xray-panel/index.html")
+LISTEN_HOST = os.environ.get("AnyTunnel_LISTEN_HOST", "0.0.0.0")
+LISTEN_PORT = int(os.environ.get("AnyTunnel_PORT", "8080"))
 SESSION_TTL = 30 * 24 * 3600
 MAX_LOGIN_FAILS = 5
 LOGIN_WINDOW_SEC = 300
@@ -85,7 +86,7 @@ DEFAULT_NETWORK_CONFIG = {
         "main_name": "MikroTik Main",
         "main_host": "192.168.10.1",
         "ssh_port": 22,
-        "ssh_user": "anytunnel",
+        "ssh_user": "AnyTunnel",
         "ap_enabled": False,
         "ap_name": "MikroTik Wi-Fi AP",
         "ap_host": "",
@@ -226,7 +227,7 @@ def validate_network_config(raw):
     if not _is_valid_host(main_host):
         raise ValueError("آدرس روتر میکروتیک اصلی نامعتبر است")
     ssh_port = _validate_port(raw_mt.get("ssh_port", 22), "SSH میکروتیک")
-    ssh_user = str(raw_mt.get("ssh_user") or "anytunnel").strip()
+    ssh_user = str(raw_mt.get("ssh_user") or "AnyTunnel").strip()
     if not re.match(r"^[A-Za-z0-9._-]{1,32}$", ssh_user):
         raise ValueError("نام کاربری SSH میکروتیک نامعتبر است")
     ap_enabled = bool(raw_mt.get("ap_enabled", False))
