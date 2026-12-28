@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import select
 import shutil
 import socket
 import sqlite3
@@ -1866,12 +1867,20 @@ def _clean_resolve(host):
     return None
 
 
-def _curl_speed_probe(url, interface=None, resolve_ip=None, socks_port=None):
+SPEED_TEST_BYTES_PER_STREAM = 3_500_000
+SPEED_TEST_STREAMS = 2
+SPEED_TEST_POST_TTFB_SEC = 4.0
+SPEED_TEST_TTFB_TIMEOUT_SEC = 4.0
+
+
+def _curl_speed_probe(url, interface=None, resolve_ip=None, socks_port=None, max_bytes=SPEED_TEST_BYTES_PER_STREAM, post_ttfb_sec=SPEED_TEST_POST_TTFB_SEC, use_range=False):
     host = urlparse(url).hostname or ""
     cmd = [
-        "curl", "-s", "--connect-timeout", "3", "--max-time", "6",
-        "-o", "/dev/null", "-w", "%{http_code}|%{size_download}|%{time_starttransfer}|%{time_total}",
+        "curl", "-sN", "--fail", "--connect-timeout", "3", "--max-time", "9",
+        "-o", "-",
     ]
+    if use_range:
+        cmd.extend(["-r", f"0-{int(max_bytes) - 1}"])
     if interface:
         cmd.extend(["--interface", interface])
         if resolve_ip and host:
@@ -1879,51 +1888,103 @@ def _curl_speed_probe(url, interface=None, resolve_ip=None, socks_port=None):
     if socks_port:
         cmd.extend(["--socks5-hostname", f"127.0.0.1:{socks_port}"])
     cmd.append(url)
+    proc = None
+    t_start = time.monotonic()
+    first_ts = None
+    end_ts = None
+    total_bytes = 0
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
-        parts = (res.stdout or "").strip().split("|")
-        if len(parts) == 4 and parts[0].startswith("2"):
-            sz = float(parts[1] or "0")
-            ttfb = float(parts[2] or "0")
-            tot = float(parts[3] or "0")
-            if sz > 0 and tot > 0:
-                return sz, ttfb, tot
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        fd = proc.stdout.fileno()
+        while total_bytes < max_bytes:
+            now = time.monotonic()
+            if first_ts is None:
+                rem = SPEED_TEST_TTFB_TIMEOUT_SEC - (now - t_start)
+            else:
+                rem = post_ttfb_sec - (now - first_ts)
+            if rem <= 0:
+                break
+            if os.name == "posix":
+                rlist, _, _ = select.select([fd], [], [], rem)
+                if not rlist:
+                    break
+            chunk = os.read(fd, min(65536, max_bytes - total_bytes))
+            if not chunk:
+                end_ts = time.monotonic()
+                break
+            now_rx = time.monotonic()
+            if first_ts is None:
+                first_ts = now_rx
+            total_bytes += len(chunk)
+            end_ts = now_rx
     except Exception:
         pass
-    return 0.0, 0.0, 0.0
+    finally:
+        if proc is not None:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=1)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            if proc.stdout:
+                try:
+                    proc.stdout.close()
+                except Exception:
+                    pass
+    if total_bytes > 0 and first_ts is not None:
+        fin = end_ts or time.monotonic()
+        return float(total_bytes), (first_ts - t_start), (fin - t_start), first_ts, fin
+    return 0.0, 0.0, 0.0, None, None
+
+
+def _measure_download_details(interface=None, socks_port=None):
+    """Measure post-TTFB download throughput (Mbps) using 2 parallel streams (~6-8 MB total, max 4s post-TTFB)."""
+    targets = (
+        ("speed.cloudflare.com", f"https://speed.cloudflare.com/__down?bytes={SPEED_TEST_BYTES_PER_STREAM}", SPEED_TEST_STREAMS, False),
+        ("proof.ovh.net", "https://proof.ovh.net/files/100Mb.dat", SPEED_TEST_STREAMS, True),
+        ("fsn1-speed.hetzner.com", "https://fsn1-speed.hetzner.com/100MB.bin", SPEED_TEST_STREAMS, True),
+        ("cachefly.cachefly.net", "https://cachefly.cachefly.net/100mb.test", SPEED_TEST_STREAMS, True),
+    )
+    total_rx_all = 0
+    for host, url, streams, use_range in targets:
+        rip = _clean_resolve(host) if interface else None
+        if streams > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=streams) as ex:
+                futs = [
+                    ex.submit(_curl_speed_probe, url, interface, rip, socks_port, SPEED_TEST_BYTES_PER_STREAM, SPEED_TEST_POST_TTFB_SEC, use_range)
+                    for _ in range(streams)
+                ]
+                results = [f.result() for f in futs]
+            valid = [(sz, ttfb, tot, f_ts, e_ts) for sz, ttfb, tot, f_ts, e_ts in results if sz > 0 and f_ts is not None and e_ts is not None]
+            tot_sz = sum(sz for sz, _, _, _, _ in valid)
+            total_rx_all += int(tot_sz)
+            if tot_sz >= 65536 and valid:
+                min_first = min(f_ts for _, _, _, f_ts, _ in valid)
+                max_end = max(e_ts for _, _, _, _, e_ts in valid)
+                active_dt = max(0.35, max_end - min_first)
+                mbps = round((tot_sz * 8) / active_dt / 1_000_000, 2)
+                return mbps, total_rx_all, max(2048, int(total_rx_all * 0.02))
+        else:
+            sz, ttfb, tot, f_ts, e_ts = _curl_speed_probe(url, interface, rip, socks_port, SPEED_TEST_BYTES_PER_STREAM, SPEED_TEST_POST_TTFB_SEC, use_range)
+            total_rx_all += int(sz)
+            if sz >= 65536 and f_ts is not None and e_ts is not None:
+                dt = max(0.35, e_ts - f_ts)
+                mbps = round((sz * 8) / dt / 1_000_000, 2)
+                return mbps, total_rx_all, max(2048, int(total_rx_all * 0.02))
+    return None, total_rx_all, (max(1024, int(total_rx_all * 0.02)) if total_rx_all > 0 else 0)
 
 
 def measure_download_mbps(interface=None, socks_port=None):
     """Measure steady-state post-TTFB download throughput (Mbps) over sustained transfer window."""
-    targets = (
-        ("speed.cloudflare.com", "https://speed.cloudflare.com/__down?bytes=20000000", 2),
-        ("proof.ovh.net", "https://proof.ovh.net/files/100Mb.dat", 1),
-        ("fsn1-speed.hetzner.com", "https://fsn1-speed.hetzner.com/100MB.bin", 1),
-        ("cachefly.cachefly.net", "https://cachefly.cachefly.net/100mb.test", 1),
-    )
-    for host, url, streams in targets:
-        rip = _clean_resolve(host) if interface else None
-        if streams > 1:
-            t0 = time.monotonic()
-            with concurrent.futures.ThreadPoolExecutor(max_workers=streams) as ex:
-                futs = [ex.submit(_curl_speed_probe, url, interface, rip, socks_port) for _ in range(streams)]
-                results = [f.result() for f in futs]
-            wall_elapsed = time.monotonic() - t0
-            valid = [(sz, ttfb, tot) for sz, ttfb, tot in results if sz > 0]
-            tot_sz = sum(sz for sz, _, _ in valid)
-            if tot_sz >= 65536 and valid:
-                min_ttfb = min(ttfb for _, ttfb, _ in valid)
-                active_dt = (wall_elapsed - min_ttfb) if wall_elapsed > (min_ttfb + 0.35) else max(0.35, wall_elapsed)
-                return round((tot_sz * 8) / active_dt / 1_000_000, 2)
-        else:
-            sz, ttfb, tot = _curl_speed_probe(url, interface, rip, socks_port)
-            if sz >= 65536 and tot > 0:
-                dt = (tot - ttfb) if tot > (ttfb + 0.35) else max(0.35, tot)
-                return round((sz * 8) / dt / 1_000_000, 2)
-    return None
+    mbps, _, _ = _measure_download_details(interface=interface, socks_port=socks_port)
+    return mbps
 
 
-def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False):
+def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False, isp_name=None):
     assert_safe_remote_host(meta.get("address", ""))
 
     proto_l = str(meta.get("protocol") or "").lower()
@@ -1988,7 +2049,16 @@ def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False):
         if proc.poll() is not None:
             return {"tcp_ok": tcp_ok, "tcp_ms": tcp_ms, "tcp_err": tcp_err, "tunnel_ok": False, "tunnel_ms": None, "ip": "", "error": "اجرای Xray ناموفق بود", **_empty_ip_intel()}
         res = check_socks_ip(free_port, max_time=7)
-        spd = measure_download_mbps(socks_port=free_port) if (with_speed and res["ok"]) else None
+        spd = None
+        eff_isp = isp_name or _resolve_isp_by_bind_ip(bind_ip)
+        probe_rx = 12288 if res["ok"] else 0
+        probe_tx = 3072 if res["ok"] else 1536
+        if with_speed and res["ok"]:
+            spd, dl_rx, dl_tx = _measure_download_details(socks_port=free_port)
+            probe_rx += dl_rx
+            probe_tx += dl_tx
+        if eff_isp:
+            _record_isp_probe_traffic(eff_isp, probe_rx, probe_tx)
         base = {k: res.get(k, v) for k, v in _empty_ip_intel().items()}
         return {
             **base,
@@ -2012,14 +2082,14 @@ def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False):
             os.remove(tmp_path)
 
 
-def test_profile_isolated(filename, bind_ip=None, with_speed=False):
+def test_profile_isolated(filename, bind_ip=None, with_speed=False, isp_name=None):
     path = safe_profile_path(filename)
     if not os.path.isfile(path):
         raise FileNotFoundError("پروفایل پیدا نشد")
     meta = extract_profile_meta(path)
     with open(path, "r", encoding="utf-8") as f:
         client_cfg = json.load(f)
-    return _run_isolated_xray_test(client_cfg, meta, bind_ip=bind_ip, with_speed=with_speed)
+    return _run_isolated_xray_test(client_cfg, meta, bind_ip=bind_ip, with_speed=with_speed, isp_name=isp_name)
 
 
 # ---------------- MikroTik Integration ----------------
@@ -2655,18 +2725,47 @@ def set_auto_test_interval(interval_min):
     return get_auto_test_status()
 
 
-def run_full_matrix_scan():
+def _get_auto_test_candidate_profiles(all_profiles):
+    """Return profiles requested for scheduled background speed tests (active profile + enabled VPN device profiles/candidates)."""
+    all_set = set(all_profiles)
+    wanted = set()
+    active_prof = get_active_profile()
+    if active_prof and active_prof in all_set:
+        wanted.add(active_prof)
+    with _dev_routes_lock:
+        dev_routes = load_device_routes()
+    for ent in dev_routes.values():
+        if not isinstance(ent, dict) or not ent.get("enabled", True):
+            continue
+        if ent.get("mode", "vpn") != "vpn":
+            continue
+        prof_val = (ent.get("profile") or "").strip()
+        if prof_val and prof_val != "default" and prof_val in all_set:
+            wanted.add(prof_val)
+        if ent.get("auto_config"):
+            cands = [x for x in (ent.get("auto_profiles") or []) if x in all_set]
+            if cands:
+                wanted.update(cands)
+            else:
+                wanted.update(all_set)
+    ordered = [p for p in all_profiles if p in wanted]
+    return ordered if ordered else list(all_profiles)
+
+
+def run_full_matrix_scan(manual=False):
     if not _auto_scan_lock.acquire(blocking=False):
         return False
     try:
-        profiles = []
+        all_profiles = []
         if os.path.isdir(PROFILES_DIR):
             for fn in sorted(os.listdir(PROFILES_DIR)):
                 if fn.endswith(".json") and not os.path.islink(os.path.join(PROFILES_DIR, fn)):
                     meta = extract_profile_meta(os.path.join(PROFILES_DIR, fn))
                     if meta.get("valid"):
-                        profiles.append(fn)
+                        all_profiles.append(fn)
+        profiles = list(all_profiles) if manual else _get_auto_test_candidate_profiles(all_profiles)
         isps = list(ISP_INFO.keys())
+        enabled_set = set(load_enabled_isps())
         total = len(profiles) * len(isps)
         with _auto_lock:
             d = load_auto_test_data()
@@ -2674,7 +2773,7 @@ def run_full_matrix_scan():
             d["last_error"] = ""
             # Remove stale profile keys no longer present
             for old_fn in list(d["matrix"].keys()):
-                if old_fn not in profiles:
+                if old_fn not in all_profiles:
                     del d["matrix"][old_fn]
             save_auto_test_data(d)
             _auto_runtime.update({
@@ -2694,8 +2793,9 @@ def run_full_matrix_scan():
                         break
                     _auto_runtime["current_profile"] = fn
                     _auto_runtime["current_isp"] = isp
+                use_speed = True if manual else (not enabled_set or isp in enabled_set)
                 try:
-                    res = test_profile_isolated(fn, bind_ip=ISP_INFO[isp]["bind_ip"], with_speed=True)
+                    res = test_profile_isolated(fn, bind_ip=ISP_INFO[isp]["bind_ip"], with_speed=use_speed, isp_name=isp)
                 except Exception as exc:
                     res = {"tcp_ok": False, "tcp_ms": None, "tunnel_ok": False, "tunnel_ms": None, "ip": "", "speed_mbps": None, "error": str(exc)}
                 record_matrix_cell(fn, isp, res)
@@ -2894,7 +2994,7 @@ def _auto_test_scheduler_loop():
                         wait_sec = max(1.0, min(60.0, interval_sec - elapsed))
 
             if due:
-                run_full_matrix_scan()
+                run_full_matrix_scan(manual=bool(trig))
                 last_watchdog_ts = time.monotonic()
                 continue
 
@@ -3873,7 +3973,9 @@ def mt_test_isp(isp, mode):
             except Exception:
                 continue
 
-        mbps = measure_download_mbps(interface=bind_ip) if exit_ip else None
+        mbps, dl_rx, dl_tx = _measure_download_details(interface=bind_ip) if exit_ip else (None, 0, 0)
+        if exit_ip or dl_rx > 0:
+            _record_isp_probe_traffic(isp, dl_rx + (1024 if exit_ip else 0), dl_tx + 512)
         return {
             "isp": isp,
             "mode": mode,
@@ -3889,7 +3991,7 @@ def mt_test_isp(isp, mode):
         active_prof = get_active_profile()
         if not active_prof:
             raise ValueError("پروفایل فعالی برای تست VPN وجود ندارد")
-        res = test_profile_isolated(active_prof, bind_ip=bind_ip, with_speed=True)
+        res = test_profile_isolated(active_prof, bind_ip=bind_ip, with_speed=True, isp_name=isp)
         return {
             **{k: res.get(k, v) for k, v in _empty_ip_intel().items()},
             "isp": isp,
@@ -4461,6 +4563,39 @@ def _stats_db_init():
             conn.commit()
         finally:
             conn.close()
+
+
+def _resolve_isp_by_bind_ip(bind_ip):
+    if not bind_ip:
+        return None
+    for k, info in ISP_INFO.items():
+        if info.get("bind_ip") == bind_ip:
+            return k
+    return None
+
+
+def _record_isp_probe_traffic(isp_name, rx_bytes, tx_bytes=0):
+    """Record speed/connectivity probe traffic into stats.db isp_hourly so ISP consumption stays accurate."""
+    if not isp_name or isp_name not in ISP_INFO:
+        return
+    rx_val = max(0, int(rx_bytes or 0))
+    tx_val = max(0, int(tx_bytes or 0))
+    if rx_val <= 0 and tx_val <= 0:
+        return
+    now_dt = datetime.now()
+    hour_ts = int(now_dt.replace(minute=0, second=0, microsecond=0).timestamp())
+    try:
+        db_dir = os.path.dirname(STATS_DB_FILE)
+        if not os.path.isfile(STATS_DB_FILE) and (not db_dir or os.path.isdir(db_dir)):
+            _stats_db_init()
+        with _stats_lock:
+            cur = _pending_isp_deltas.setdefault((hour_ts, isp_name), [0, 0])
+            cur[0] += tx_val
+            cur[1] += rx_val
+            if os.path.isfile(STATS_DB_FILE):
+                _stats_flush_pending_locked()
+    except Exception:
+        pass
 
 
 def _stats_flush_pending_locked():
@@ -5970,7 +6105,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                 if isp != "auto" and isp not in ISP_INFO:
                     raise ValueError("ISP نامعتبر است")
                 bind_ip = ISP_INFO[isp]["bind_ip"] if isp in ISP_INFO else None
-                data = test_profile_isolated(fn, bind_ip=bind_ip, with_speed=True)
+                data = test_profile_isolated(fn, bind_ip=bind_ip, with_speed=True, isp_name=(isp if isp in ISP_INFO else None))
                 data["isp"] = isp
                 if isp in ISP_INFO:
                     record_matrix_cell(fn, isp, data)

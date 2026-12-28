@@ -1551,7 +1551,7 @@
           </h2>
           <span id="autoTestBadge" class="badge b-mute" data-fa="غیرفعال">Disabled</span>
         </div>
-        <p class="hint" data-fa="با تنظیم بازه زمانی، سرور لینوکس به صورت خودکار در پس‌زمینه (حتی با بسته بودن صفحه) تمام تونل‌های VPN را روی همه ISPهای تعریف‌شده تست کرده و نتایج جدول مقایسه را به‌روز نگه می‌دارد.">When enabled, the Linux server runs background tests across all VPN tunnels and configured ISPs on schedule—keeping the comparison matrix updated even when the console is closed.</p>
+        <p class="hint" data-fa="با تنظیم بازه زمانی، اسکن خودکار پس‌زمینه تست سرعت (۲ استریم، حدود ۷ مگابایت / ۴ ثانیه پس از TTFB) را فقط روی ISPهای فعال و تونل‌های فعال/منتخب دستگاه‌ها اجرا می‌کند و برای ISPهای غیرفعال جهت حفظ حجم فقط تست اتصال/پینگ می‌گیرد. دکمه اجرای فوری همه پروفایل‌ها و ISPها را کامل تست می‌کند.">When enabled, scheduled background scans run download speed tests (2 parallel streams, ~7 MB / max 4s post-TTFB) only on enabled ISPs and active/candidate tunnels, keeping disabled ISPs ping-only to save data. Clicking Run Auto-Test Now tests all tunnels across all ISPs.</p>
         <div class="row wrap-row mb10">
           <div class="flex1 minw180">
             <label for="autoTestInterval" class="stat-label" data-fa="بازه تکرار تست خودکار">Auto-Test Interval</label>

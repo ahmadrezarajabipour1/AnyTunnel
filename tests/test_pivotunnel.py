@@ -443,6 +443,124 @@ class PivoTunnelTests(unittest.TestCase):
             srv._net_cfg_mtime_ns = None
             srv.load_network_config()
 
+    def test_scheduled_auto_test_skips_speed_on_disabled_isps_and_filters_candidates(self):
+        srv = self.srv
+        orig_pdir = srv.PROFILES_DIR
+        orig_at = srv.AUTO_TEST_FILE
+        orig_en = srv.ENABLED_ISPS_FILE
+        orig_dr = srv.DEVICE_ROUTES_FILE
+        orig_am = srv.ACTIVE_MARKER
+        orig_tpi = srv.test_profile_isolated
+        orig_rec = srv.reconcile_auto_isp_devices
+        calls = []
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                pdir = os.path.join(tmpdir, "profiles")
+                os.makedirs(pdir)
+                for fn in ("p1.json", "p2.json", "p3.json"):
+                    with open(os.path.join(pdir, fn), "w", encoding="utf-8") as f:
+                        json.dump(SAMPLE_CLIENT_CFG, f)
+                srv.PROFILES_DIR = pdir
+                srv.AUTO_TEST_FILE = os.path.join(tmpdir, "auto-test.json")
+                srv.ENABLED_ISPS_FILE = os.path.join(tmpdir, "enabled-isps.json")
+                srv.DEVICE_ROUTES_FILE = os.path.join(tmpdir, "device-routes.json")
+                srv.ACTIVE_MARKER = os.path.join(tmpdir, ".active_profile")
+                with open(srv.ACTIVE_MARKER, "w", encoding="utf-8") as f:
+                    f.write("p1.json")
+                isps_list = list(srv.ISP_INFO.keys())
+                en_isp = isps_list[0]
+                dis_isp = isps_list[1] if len(isps_list) > 1 else isps_list[0]
+                with open(srv.ENABLED_ISPS_FILE, "w", encoding="utf-8") as f:
+                    json.dump({"enabled_isps": [en_isp]}, f)
+                with open(srv.DEVICE_ROUTES_FILE, "w", encoding="utf-8") as f:
+                    json.dump(
+                        {
+                            "192.168.10.50": {
+                                "mode": "vpn",
+                                "profile": "p1.json",
+                                "isp": en_isp,
+                                "enabled": True,
+                                "auto_isp": True,
+                                "auto_config": True,
+                                "auto_profiles": ["p1.json", "p2.json"],
+                            }
+                        },
+                        f,
+                    )
+
+                def fake_test(fn, bind_ip=None, with_speed=False, isp_name=None):
+                    calls.append((fn, isp_name, with_speed))
+                    return {
+                        "tcp_ok": True,
+                        "tcp_ms": 20,
+                        "tunnel_ok": True,
+                        "tunnel_ms": 120,
+                        "ip": "203.0.113.5",
+                        "speed_mbps": 25.0 if with_speed else None,
+                    }
+
+                srv.test_profile_isolated = fake_test
+                srv.reconcile_auto_isp_devices = lambda force=False: []
+
+                # Scheduled run: only candidate profiles (p1, p2) and speed only on enabled ISP
+                srv.run_full_matrix_scan(manual=False)
+                self.assertEqual(sorted({fn for fn, _, _ in calls}), ["p1.json", "p2.json"])
+                en_speeds = [ws for _, isp, ws in calls if isp == en_isp]
+                self.assertTrue(en_speeds and all(en_speeds))
+                if dis_isp != en_isp:
+                    dis_speeds = [ws for _, isp, ws in calls if isp == dis_isp]
+                    self.assertTrue(dis_speeds and not any(dis_speeds))
+
+                # Manual run: all profiles (including p3) & all ISPs run with speed
+                calls.clear()
+                srv.run_full_matrix_scan(manual=True)
+                self.assertEqual(sorted({fn for fn, _, _ in calls}), ["p1.json", "p2.json", "p3.json"])
+                self.assertTrue(all(ws for _, _, ws in calls))
+        finally:
+            srv.PROFILES_DIR = orig_pdir
+            srv.AUTO_TEST_FILE = orig_at
+            srv.ENABLED_ISPS_FILE = orig_en
+            srv.DEVICE_ROUTES_FILE = orig_dr
+            srv.ACTIVE_MARKER = orig_am
+            srv.test_profile_isolated = orig_tpi
+            srv.reconcile_auto_isp_devices = orig_rec
+
+    def test_measure_download_2_streams_byte_cap_4s_and_stats_logging(self):
+        import sqlite3
+        srv = self.srv
+        self.assertEqual(srv.SPEED_TEST_STREAMS, 2)
+        total_cap = srv.SPEED_TEST_BYTES_PER_STREAM * srv.SPEED_TEST_STREAMS
+        self.assertGreaterEqual(total_cap, 6_000_000)
+        self.assertLessEqual(total_cap, 8_000_000)
+        self.assertEqual(srv.SPEED_TEST_POST_TTFB_SEC, 4.0)
+
+        orig_probe = srv._curl_speed_probe
+        orig_db = srv.STATS_DB_FILE
+        orig_pend = dict(srv._pending_isp_deltas)
+        try:
+            srv._curl_speed_probe = lambda *a, **kw: (3_500_000.0, 0.5, 2.5, 100.0, 102.0)
+            mbps, rx_b, tx_b = srv._measure_download_details(socks_port=30808)
+            self.assertEqual(rx_b, 7_000_000)
+            self.assertGreater(tx_b, 0)
+            self.assertEqual(mbps, 28.0)
+
+            target_isp = next(iter(srv.ISP_INFO.keys()))
+            with tempfile.TemporaryDirectory() as tmpdir:
+                srv.STATS_DB_FILE = os.path.join(tmpdir, "stats.db")
+                srv._pending_isp_deltas.clear()
+                srv._record_isp_probe_traffic(target_isp, rx_b, tx_b)
+                conn = sqlite3.connect(srv.STATS_DB_FILE)
+                try:
+                    row = conn.execute("SELECT isp_name, SUM(rx_bytes), SUM(tx_bytes) FROM isp_hourly GROUP BY isp_name").fetchone()
+                finally:
+                    conn.close()
+                self.assertEqual(row, (target_isp, 7_000_000, tx_b))
+        finally:
+            srv._curl_speed_probe = orig_probe
+            srv.STATS_DB_FILE = orig_db
+            srv._pending_isp_deltas.clear()
+            srv._pending_isp_deltas.update(orig_pend)
+
 
 if __name__ == "__main__":
     unittest.main()
