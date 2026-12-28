@@ -67,7 +67,7 @@ AnyTunnel/
 │   ├── ARCHITECTURE.md              # Deep-dive packet flow, routing order & watchdog design
 │   └── README.fa.md                 # Complete Persian guide
 ├── tests/
-│   └── test_AnyTunnel.py             # Unit tests for routing order, auto-switch, fallback & dynamic config
+│   └── test_anytunnel.py             # Unit tests for routing order, auto-switch, fallback & dynamic config
 ├── .github/workflows/ci.yml         # Syntax checks, HTML/JSON validation & Python 3.10/3.12 unittest CI
 ├── requirements.txt                 # Pure Python 3.9+ stdlib note & OS package list
 ├── CHANGELOG.md
@@ -114,7 +114,7 @@ sudo systemctl restart xray-panel.service
 Run syntax checks and the unit test suite locally:
 
 ```bash
-python3 -m py_compile app/server.py scripts/xray-apply tests/test_AnyTunnel.py
+python3 -m py_compile app/server.py scripts/xray-apply tests/test_anytunnel.py
 bash -n scripts/v2ray-tproxy.sh scripts/install.sh
 python3 -m unittest discover -s tests -v
 ```

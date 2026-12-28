@@ -96,11 +96,11 @@ To run AnyTunnel on custom paths or ports, set environment variables in a system
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `AnyTunnel_DATA_DIR` | `/opt/xray-panel/data` | Runtime JSON configs, auth hash, SQLite `stats.db`, SSH keys |
-| `AnyTunnel_PROFILES_DIR` | `/opt/xray-panel/profiles` | Stored Xray JSON profiles |
-| `AnyTunnel_NETWORK_CONFIG` | `<DATA_DIR>/network-config.json` | Active topology file |
-| `AnyTunnel_LISTEN_HOST` | `0.0.0.0` | HTTP bind address |
-| `AnyTunnel_PORT` | `8080` | Web console HTTP port |
+| `ANYTUNNEL_DATA_DIR` | `/opt/xray-panel/data` | Runtime JSON configs, auth hash, SQLite `stats.db`, SSH keys |
+| `ANYTUNNEL_PROFILES_DIR` | `/opt/xray-panel/profiles` | Stored Xray JSON profiles |
+| `ANYTUNNEL_NETWORK_CONFIG` | `<DATA_DIR>/network-config.json` | Active topology file |
+| `ANYTUNNEL_LISTEN_HOST` | `0.0.0.0` | HTTP bind address |
+| `ANYTUNNEL_PORT` | `8080` | Web console HTTP port |
 
 ---
 
@@ -123,8 +123,8 @@ Copy `/tmp/mt_id_rsa.pub` to your MikroTik router (via SCP or WinBox Files) and 
 
 ```routeros
 # Create dedicated automation user (change name if desired to match Settings -> Configuration -> SSH User)
-/user add name=AnyTunnel group=full comment="AnyTunnel Automation"
-/user ssh-keys import public-key-file=mt_id_rsa.pub user=AnyTunnel
+/user add name=anytunnel group=full comment="AnyTunnel Automation"
+/user ssh-keys import public-key-file=mt_id_rsa.pub user=anytunnel
 
 # Verify SSH service port (default 22, or your hardened port) and enable strong SSH crypto on v7
 /ip service set ssh disabled=no port=22
@@ -147,7 +147,7 @@ sudo chmod 0600 /opt/xray-panel/data/known_hosts
 sudo -u xraypanel ssh -i /opt/xray-panel/data/mt_id_rsa \
   -o UserKnownHostsFile=/opt/xray-panel/data/known_hosts \
   -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa \
-  -p 22 AnyTunnel@192.168.10.1 "/system identity print"
+  -p 22 anytunnel@192.168.10.1 "/system identity print"
 ```
 
 > Note: AnyTunnel automatically includes compatibility flags (`HostKeyAlgorithms=+ssh-rsa`, `PubkeyAcceptedKeyTypes=+ssh-rsa`, `MACs=+hmac-sha1`) when needed for legacy RouterOS devices while keeping `StrictHostKeyChecking=yes`.
@@ -170,9 +170,9 @@ Keep local LAN-to-LAN traffic off policy routing marks:
 
 ```routeros
 /ip firewall address-list
-add list=AnyTunnel_LAN address=192.168.0.0/16 comment="Private LAN RFC1918"
-add list=AnyTunnel_LAN address=10.0.0.0/8 comment="Private 10/8"
-add list=AnyTunnel_LAN address=172.16.0.0/12 comment="Private 172.16/12"
+add list=ANYTUNNEL_LAN address=192.168.0.0/16 comment="Private LAN RFC1918"
+add list=ANYTUNNEL_LAN address=10.0.0.0/8 comment="Private 10/8"
+add list=ANYTUNNEL_LAN address=172.16.0.0/12 comment="Private 172.16/12"
 ```
 
 ### 4.2 IPIP Tunnels & Point-to-Point Tunnel IPs
@@ -268,7 +268,7 @@ Keep standard `masquerade` on your **WAN-facing** interfaces/modems so outbound 
 ### 4.6 Per-Device Mangle Rules (Managed Automatically by AnyTunnel)
 
 You do **not** create per-device Mangle rules manually. When you add or edit a device in AnyTunnel (**Devices → + Add Device**), AnyTunnel manages these two rules over SSH automatically:
-1. `chain=prerouting src-address=<device-ip> dst-address-list=!AnyTunnel_LAN action=mark-routing new-routing-mark=<VPN_ISP*|GW_ISP*|UbuntuVPN> passthrough=no comment=<DeviceName>`
+1. `chain=prerouting src-address=<device-ip> dst-address-list=!ANYTUNNEL_LAN action=mark-routing new-routing-mark=<VPN_ISP*|GW_ISP*|UbuntuVPN> passthrough=no comment=<DeviceName>`
 2. `chain=postrouting dst-address=<device-ip> action=passthrough comment=RX:<DeviceName>` (used solely as a zero-overhead MikroTik byte counter for real-time speed & usage gauges)
 
 ---

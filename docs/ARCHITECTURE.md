@@ -2,7 +2,7 @@
 
 ## 1. Dynamic Network Addressing & IPIP Mapping (`/opt/xray-panel/data/network-config.json`)
 
-Every gateway, MikroTik, and ISP parameter is loaded dynamically by `app/server.py`, `scripts/xray-apply`, and `scripts/v2ray-tproxy.sh` from `/opt/xray-panel/data/network-config.json` (override path via `AnyTunnel_NETWORK_CONFIG`, data directory via `AnyTunnel_DATA_DIR`, and HTTP listener via `AnyTunnel_LISTEN_HOST` / `AnyTunnel_PORT`).
+Every gateway, MikroTik, and ISP parameter is loaded dynamically by `app/server.py`, `scripts/xray-apply`, and `scripts/v2ray-tproxy.sh` from `/opt/xray-panel/data/network-config.json` (override path via `ANYTUNNEL_NETWORK_CONFIG`, data directory via `ANYTUNNEL_DATA_DIR`, and HTTP listener via `ANYTUNNEL_LISTEN_HOST` / `ANYTUNNEL_PORT`).
 
 Example mapping (2 default ISPs, expandable up to 16):
 

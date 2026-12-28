@@ -29,9 +29,9 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-DATA_DIR = os.environ.get("AnyTunnel_DATA_DIR", "/opt/xray-panel/data")
-PROFILES_DIR = os.environ.get("AnyTunnel_PROFILES_DIR", "/usr/local/etc/xray/profiles")
-ACTIVE_MARKER = os.environ.get("AnyTunnel_ACTIVE_MARKER", "/usr/local/etc/xray/.active_profile")
+DATA_DIR = os.environ.get("ANYTUNNEL_DATA_DIR", "/opt/xray-panel/data")
+PROFILES_DIR = os.environ.get("ANYTUNNEL_PROFILES_DIR", "/usr/local/etc/xray/profiles")
+ACTIVE_MARKER = os.environ.get("ANYTUNNEL_ACTIVE_MARKER", "/usr/local/etc/xray/.active_profile")
 AUTH_FILE = os.path.join(DATA_DIR, "auth.json")
 SESSIONS_FILE = os.path.join(DATA_DIR, "sessions.json")
 DEVICE_ROUTES_FILE = os.path.join(DATA_DIR, "device-routes.json")
@@ -48,14 +48,14 @@ MT_KNOWN_HOSTS = os.path.join(DATA_DIR, "known_hosts")
 MT_HOST = "192.168.10.1"
 MT_AP_HOST = ""
 MT_PORT = "22"
-MT_USER = "AnyTunnel"
+MT_USER = "anytunnel"
 LAN_DNS_IP = "192.168.10.10"
 TPROXY_PORT = 12345
 SOCKS_PORT = 30808
 XRAY_API_PORT = 10085
-HTML_FILE = os.environ.get("AnyTunnel_HTML_FILE", "/opt/xray-panel/index.html")
-LISTEN_HOST = os.environ.get("AnyTunnel_LISTEN_HOST", "0.0.0.0")
-LISTEN_PORT = int(os.environ.get("AnyTunnel_PORT", "8080"))
+HTML_FILE = os.environ.get("ANYTUNNEL_HTML_FILE", "/opt/xray-panel/index.html")
+LISTEN_HOST = os.environ.get("ANYTUNNEL_LISTEN_HOST", "0.0.0.0")
+LISTEN_PORT = int(os.environ.get("ANYTUNNEL_PORT", "8080"))
 SESSION_TTL = 30 * 24 * 3600
 MAX_LOGIN_FAILS = 5
 LOGIN_WINDOW_SEC = 300
@@ -86,7 +86,7 @@ DEFAULT_NETWORK_CONFIG = {
         "main_name": "MikroTik Main",
         "main_host": "192.168.10.1",
         "ssh_port": 22,
-        "ssh_user": "AnyTunnel",
+        "ssh_user": "anytunnel",
         "ap_enabled": False,
         "ap_name": "MikroTik Wi-Fi AP",
         "ap_host": "",
@@ -207,7 +207,7 @@ def validate_network_config(raw):
     default_mark = str(raw_gw.get("default_mark") or "UbuntuVPN").strip()
     if not re.match(r"^[A-Za-z0-9_-]{1,32}$", default_mark):
         raise ValueError("نام routing-mark پیش‌فرض نامعتبر است")
-    gw_name = (str(raw_gw.get("name") or "AnyTunnel").strip() or "AnyTunnel")[:40]
+    gw_name = (str(raw_gw.get("name") or "anytunnel").strip() or "AnyTunnel")[:40]
     gw_out = {
         "name": gw_name,
         "lan_ip": lan_ip,
@@ -227,7 +227,7 @@ def validate_network_config(raw):
     if not _is_valid_host(main_host):
         raise ValueError("آدرس روتر میکروتیک اصلی نامعتبر است")
     ssh_port = _validate_port(raw_mt.get("ssh_port", 22), "SSH میکروتیک")
-    ssh_user = str(raw_mt.get("ssh_user") or "AnyTunnel").strip()
+    ssh_user = str(raw_mt.get("ssh_user") or "anytunnel").strip()
     if not re.match(r"^[A-Za-z0-9._-]{1,32}$", ssh_user):
         raise ValueError("نام کاربری SSH میکروتیک نامعتبر است")
     ap_enabled = bool(raw_mt.get("ap_enabled", False))

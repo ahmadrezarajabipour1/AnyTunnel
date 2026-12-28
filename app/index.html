@@ -1703,7 +1703,7 @@
             </div>
             <div>
               <label for="netMtUser" class="stat-label" data-fa="نام کاربری SSH میکروتیک">MikroTik SSH User</label>
-              <input id="netMtUser" class="ltr" placeholder="AnyTunnel">
+              <input id="netMtUser" class="ltr" placeholder="anytunnel">
             </div>
           </div>
 
@@ -2224,7 +2224,7 @@ function closeOverlayModal(elOrId) {
 
 let uiLang = (() => {
   try {
-    return localStorage.getItem('AnyTunnel_lang') === 'fa' ? 'fa' : 'en';
+    return localStorage.getItem('anytunnel_lang') === 'fa' ? 'fa' : 'en';
   } catch (_) { return 'en'; }
 })();
 
@@ -2306,7 +2306,7 @@ function applyStaticI18n() {
 
 function setUiLang(lang) {
   uiLang = lang === 'fa' ? 'fa' : 'en';
-  try { localStorage.setItem('AnyTunnel_lang', uiLang); } catch (_) {}
+  try { localStorage.setItem('anytunnel_lang', uiLang); } catch (_) {}
   applyStaticI18n();
   if (networkConfigCache) applyNetworkConfigToUi(networkConfigCache);
   if (mtCache) {

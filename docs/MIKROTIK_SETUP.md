@@ -8,11 +8,11 @@ AnyTunnel manages your **MikroTik Main Router** (and an optional **MikroTik Wi-F
 
 ## 1. Create Dedicated SSH User & Key Access (RouterOS)
 
-Generate an RSA PEM keypair (`-m PEM`) on your workstation or gateway and import the public key to MikroTik for a dedicated management user (e.g., `AnyTunnel`):
+Generate an RSA PEM keypair (`-m PEM`) on your workstation or gateway and import the public key to MikroTik for a dedicated management user (e.g., `anytunnel`):
 
 ```routeros
-/user add name=AnyTunnel group=full
-/user ssh-keys import public-key-file=mt_id_rsa.pub user=AnyTunnel
+/user add name=anytunnel group=full
+/user ssh-keys import public-key-file=mt_id_rsa.pub user=anytunnel
 ```
 
 Install the private key (`mt_id_rsa`) and host fingerprint (`known_hosts`) on your Linux gateway under `/opt/xray-panel/data/` (`chmod 0600`, owned by `xraypanel:xraypanel`), then click **Test Main SSH** inside **Settings → Configuration**.

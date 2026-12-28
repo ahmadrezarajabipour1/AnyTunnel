@@ -22,7 +22,7 @@ jobs:
 
       - name: Syntax & hygiene checks
         run: |
-          python3 -m py_compile app/server.py scripts/xray-apply tests/test_AnyTunnel.py
+          python3 -m py_compile app/server.py scripts/xray-apply tests/test_anytunnel.py
           bash -n scripts/v2ray-tproxy.sh scripts/install.sh
           python3 -c '
           import json, pathlib, re
