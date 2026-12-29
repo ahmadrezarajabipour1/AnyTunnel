@@ -365,3 +365,5 @@ sudo tail -n 50 /var/log/xray/error.log
 | **Device connects via VPN but speed stalls on TLS / HTTPS pages** | FastTrack is intercepting packets before Mangle/Return, or `mtu=1480` / `TCPMSS 1380` is missing on IPIP tunnels. Add the FastTrack exemption rules from Section 4.4 and restart `v2ray-tproxy.service`. |
 | **All devices show under one IP or local bypass fails** | Missing `srcnat accept` (No-NAT) before `masquerade` in `/ip firewall nat`, OR client device is not using `<LINUX-GATEWAY-IP>` for DNS (so Xray never sees domains for `direct-sites` bypass). |
 | **IP Quality Score shows Unknown AbuseIPDB** | Add a free API v2 key in **Settings → Configuration → AbuseIPDB** and click **Save & Test Key**. |
+
+> For the full 8-scenario troubleshooting playbook (`fwmark 0x1` vs `mark=255`, Xray `26.11+` `allowInsecure` migration, RouterOS OOM prevention, `test-usage.json` inspection, and backup/recovery), see **[OPERATIONS_AND_TROUBLESHOOTING.md](OPERATIONS_AND_TROUBLESHOOTING.md)**.

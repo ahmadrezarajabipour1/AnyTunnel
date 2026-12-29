@@ -3,6 +3,7 @@
 **PivoTunnel** is a bilingual (English default / Persian RTL toggle), configurable multi-WAN **Xray-core TPROXY Gateway** and **MikroTik Policy-Based Routing (PBR)** web management console built purely on the Python 3 standard library and a mobile-first, accessible single-page web UI.
 
 > **Complete Setup & MikroTik Guide (English):** [docs/SETUP_AND_MIKROTIK_GUIDE.md](docs/SETUP_AND_MIKROTIK_GUIDE.md)
+> **Operations, Troubleshooting & Recovery Guide (English):** [docs/OPERATIONS_AND_TROUBLESHOOTING.md](docs/OPERATIONS_AND_TROUBLESHOOTING.md)
 > **Persian Guide:** [docs/README.fa.md](docs/README.fa.md) · **Architecture:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · **MikroTik Reference:** [docs/MIKROTIK_SETUP.md](docs/MIKROTIK_SETUP.md)
 
 ---
@@ -62,10 +63,11 @@ PivoTunnel/
 │   └── sudoers/xraypanel            # Least-privilege sudoers policy for xraypanel user
 ├── config/                          # Sanitized example JSON templates (live secrets stay in /opt/xray-panel/data/)
 ├── docs/
-│   ├── SETUP_AND_MIKROTIK_GUIDE.md  # Complete English installation, Linux & RouterOS v6/v7 guide
-│   ├── MIKROTIK_SETUP.md            # Concise RouterOS quick reference
-│   ├── ARCHITECTURE.md              # Deep-dive packet flow, routing order & watchdog design
-│   └── README.fa.md                 # Complete Persian guide
+│   ├── SETUP_AND_MIKROTIK_GUIDE.md        # Complete English installation, Linux & RouterOS v6/v7 guide
+│   ├── OPERATIONS_AND_TROUBLESHOOTING.md  # English operations, stability, 8-scenario playbook & backup guide
+│   ├── MIKROTIK_SETUP.md                  # Concise RouterOS quick reference
+│   ├── ARCHITECTURE.md                    # Deep-dive packet flow, routing order & watchdog design
+│   └── README.fa.md                       # Complete Persian guide
 ├── tests/
 │   └── test_pivotunnel.py            # Unit tests for routing order, auto-switch, fallback & dynamic config
 ├── .github/workflows/ci.yml         # Syntax checks, HTML/JSON validation & Python 3.10/3.12 unittest CI
