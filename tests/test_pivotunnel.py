@@ -488,7 +488,7 @@ class PivoTunnelTests(unittest.TestCase):
                         f,
                     )
 
-                def fake_test(fn, bind_ip=None, with_speed=False, isp_name=None):
+                def fake_test(fn, bind_ip=None, with_speed=False, isp_name=None, **kwargs):
                     calls.append((fn, isp_name, with_speed))
                     return {
                         "tcp_ok": True,
@@ -537,6 +537,7 @@ class PivoTunnelTests(unittest.TestCase):
         orig_probe = srv._curl_speed_probe
         orig_db = srv.STATS_DB_FILE
         orig_pend = dict(srv._pending_isp_deltas)
+        orig_tpend = dict(srv._pending_test_deltas)
         try:
             srv._curl_speed_probe = lambda *a, **kw: (3_500_000.0, 0.5, 2.5, 100.0, 102.0)
             mbps, rx_b, tx_b = srv._measure_download_details(socks_port=30808)
@@ -548,18 +549,37 @@ class PivoTunnelTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmpdir:
                 srv.STATS_DB_FILE = os.path.join(tmpdir, "stats.db")
                 srv._pending_isp_deltas.clear()
-                srv._record_isp_probe_traffic(target_isp, rx_b, tx_b)
+                srv._pending_test_deltas.clear()
+                srv._record_isp_probe_traffic(target_isp, rx_b, tx_b, tunnel_name="JetVPN", test_kind="auto_sched")
+                srv._record_isp_probe_traffic("auto", 12288, 3072, tunnel_name="Yara10G", test_kind="manual_profile")
                 conn = sqlite3.connect(srv.STATS_DB_FILE)
                 try:
                     row = conn.execute("SELECT isp_name, SUM(rx_bytes), SUM(tx_bytes) FROM isp_hourly GROUP BY isp_name").fetchone()
+                    trows = conn.execute("SELECT isp_name, tunnel_name, test_kind, SUM(rx_bytes), SUM(tx_bytes), SUM(test_count) FROM test_usage_hourly GROUP BY isp_name, tunnel_name, test_kind ORDER BY isp_name").fetchall()
                 finally:
                     conn.close()
                 self.assertEqual(row, (target_isp, 7_000_000, tx_b))
+                self.assertEqual(len(trows), 2)
+
+                rep = srv.get_test_usage_report(hours=24)
+                self.assertEqual(rep["tests"], 2)
+                self.assertEqual(rep["by_isp"][target_isp]["rx_bytes"], 7_000_000)
+                self.assertEqual(rep["by_tunnel"]["JetVPN"]["tests"], 1)
+                self.assertEqual(rep["by_tunnel"]["Yara10G"]["rx_bytes"], 12288)
+
+                snap_path = os.path.join(tmpdir, "test-usage.json")
+                self.assertTrue(os.path.isfile(snap_path))
+                with open(snap_path, "r", encoding="utf-8") as sf:
+                    snap = json.load(sf)
+                self.assertIn(target_isp, snap["all_time"]["by_isp"])
+                self.assertIn("JetVPN", snap["all_time"]["by_tunnel"])
         finally:
             srv._curl_speed_probe = orig_probe
             srv.STATS_DB_FILE = orig_db
             srv._pending_isp_deltas.clear()
             srv._pending_isp_deltas.update(orig_pend)
+            srv._pending_test_deltas.clear()
+            srv._pending_test_deltas.update(orig_tpend)
 
 
 if __name__ == "__main__":

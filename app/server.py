@@ -1984,7 +1984,7 @@ def measure_download_mbps(interface=None, socks_port=None):
     return mbps
 
 
-def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False, isp_name=None):
+def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False, isp_name=None, tunnel_name=None, test_kind="general"):
     assert_safe_remote_host(meta.get("address", ""))
 
     proto_l = str(meta.get("protocol") or "").lower()
@@ -2050,15 +2050,15 @@ def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False, is
             return {"tcp_ok": tcp_ok, "tcp_ms": tcp_ms, "tcp_err": tcp_err, "tunnel_ok": False, "tunnel_ms": None, "ip": "", "error": "اجرای Xray ناموفق بود", **_empty_ip_intel()}
         res = check_socks_ip(free_port, max_time=7)
         spd = None
-        eff_isp = isp_name or _resolve_isp_by_bind_ip(bind_ip)
+        eff_isp = isp_name or _resolve_isp_by_bind_ip(bind_ip) or "auto"
+        t_label = (str(tunnel_name or meta.get("ps") or meta.get("address") or "unknown").strip() or "unknown")[:80]
         probe_rx = 12288 if res["ok"] else 0
         probe_tx = 3072 if res["ok"] else 1536
         if with_speed and res["ok"]:
             spd, dl_rx, dl_tx = _measure_download_details(socks_port=free_port)
             probe_rx += dl_rx
             probe_tx += dl_tx
-        if eff_isp:
-            _record_isp_probe_traffic(eff_isp, probe_rx, probe_tx)
+        _record_isp_probe_traffic(eff_isp, probe_rx, probe_tx, tunnel_name=t_label, test_kind=test_kind)
         base = {k: res.get(k, v) for k, v in _empty_ip_intel().items()}
         return {
             **base,
@@ -2082,14 +2082,15 @@ def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False, is
             os.remove(tmp_path)
 
 
-def test_profile_isolated(filename, bind_ip=None, with_speed=False, isp_name=None):
+def test_profile_isolated(filename, bind_ip=None, with_speed=False, isp_name=None, tunnel_name=None, test_kind="general"):
     path = safe_profile_path(filename)
     if not os.path.isfile(path):
         raise FileNotFoundError("پروفایل پیدا نشد")
     meta = extract_profile_meta(path)
     with open(path, "r", encoding="utf-8") as f:
         client_cfg = json.load(f)
-    return _run_isolated_xray_test(client_cfg, meta, bind_ip=bind_ip, with_speed=with_speed, isp_name=isp_name)
+    t_name = tunnel_name or (filename[:-5] if filename.endswith(".json") else filename)
+    return _run_isolated_xray_test(client_cfg, meta, bind_ip=bind_ip, with_speed=with_speed, isp_name=isp_name, tunnel_name=t_name, test_kind=test_kind)
 
 
 # ---------------- MikroTik Integration ----------------
@@ -2794,8 +2795,9 @@ def run_full_matrix_scan(manual=False):
                     _auto_runtime["current_profile"] = fn
                     _auto_runtime["current_isp"] = isp
                 use_speed = True if manual else (not enabled_set or isp in enabled_set)
+                t_kind = "auto_manual" if manual else "auto_sched"
                 try:
-                    res = test_profile_isolated(fn, bind_ip=ISP_INFO[isp]["bind_ip"], with_speed=use_speed, isp_name=isp)
+                    res = test_profile_isolated(fn, bind_ip=ISP_INFO[isp]["bind_ip"], with_speed=use_speed, isp_name=isp, test_kind=t_kind)
                 except Exception as exc:
                     res = {"tcp_ok": False, "tcp_ms": None, "tunnel_ok": False, "tunnel_ms": None, "ip": "", "speed_mbps": None, "error": str(exc)}
                 record_matrix_cell(fn, isp, res)
@@ -2922,7 +2924,7 @@ def _check_active_auto_tunnels():
         failed_profs = set()
         for prof, isp in sorted(pairs):
             try:
-                res = test_profile_isolated(prof, bind_ip=ISP_INFO[isp]["bind_ip"], with_speed=False)
+                res = test_profile_isolated(prof, bind_ip=ISP_INFO[isp]["bind_ip"], with_speed=False, isp_name=isp, test_kind="watchdog")
                 ok = bool(res.get("tunnel_ok"))
                 err = res.get("error") or ""
             except Exception as exc:
@@ -3975,7 +3977,7 @@ def mt_test_isp(isp, mode):
 
         mbps, dl_rx, dl_tx = _measure_download_details(interface=bind_ip) if exit_ip else (None, 0, 0)
         if exit_ip or dl_rx > 0:
-            _record_isp_probe_traffic(isp, dl_rx + (1024 if exit_ip else 0), dl_tx + 512)
+            _record_isp_probe_traffic(isp, dl_rx + (1024 if exit_ip else 0), dl_tx + 512, tunnel_name="(direct)", test_kind="isp_direct")
         return {
             "isp": isp,
             "mode": mode,
@@ -3991,7 +3993,7 @@ def mt_test_isp(isp, mode):
         active_prof = get_active_profile()
         if not active_prof:
             raise ValueError("پروفایل فعالی برای تست VPN وجود ندارد")
-        res = test_profile_isolated(active_prof, bind_ip=bind_ip, with_speed=True, isp_name=isp)
+        res = test_profile_isolated(active_prof, bind_ip=bind_ip, with_speed=True, isp_name=isp, test_kind="isp_vpn")
         return {
             **{k: res.get(k, v) for k, v in _empty_ip_intel().items()},
             "isp": isp,
@@ -4386,13 +4388,14 @@ def subs_test_uri(uri, isp="auto", with_speed=None):
     use_speed = (isp_key == "all") if with_speed is None else bool(with_speed)
     cfg = parse_share_uri(raw)
     meta = extract_cfg_meta(cfg)
+    sub_label = "sub:" + ((meta.get("ps") or meta.get("address") or "subscription").strip()[:60])
 
     if isp_key == "all":
         isp_keys = list(ISP_INFO.keys())
 
         def _run_one(k):
             c_copy = copy.deepcopy(cfg)
-            r = _run_isolated_xray_test(c_copy, meta, bind_ip=ISP_INFO[k]["bind_ip"], with_speed=use_speed)
+            r = _run_isolated_xray_test(c_copy, meta, bind_ip=ISP_INFO[k]["bind_ip"], with_speed=use_speed, isp_name=k, tunnel_name=sub_label, test_kind="sub_test")
             r["isp"] = k
             return r
 
@@ -4435,7 +4438,7 @@ def subs_test_uri(uri, isp="auto", with_speed=None):
         return summary
 
     bind_ip = ISP_INFO[isp_key]["bind_ip"] if isp_key in ISP_INFO else None
-    res = _run_isolated_xray_test(cfg, meta, bind_ip=bind_ip, with_speed=use_speed)
+    res = _run_isolated_xray_test(cfg, meta, bind_ip=bind_ip, with_speed=use_speed, isp_name=isp_key, tunnel_name=sub_label, test_kind="sub_test")
     res["isp"] = isp_key
     return res
 
@@ -4506,6 +4509,7 @@ _prev_mem_counters = {}  # key -> (last_val, ts)
 _pending_dev_deltas = {}  # (hour_ts, dev_name) -> [tx, rx]
 _pending_prof_deltas = {}  # (hour_ts, prof_name) -> [tx, rx]
 _pending_isp_deltas = {}  # (hour_ts, isp_name) -> [tx, rx]
+_pending_test_deltas = {}  # (hour_ts, isp_name, tunnel_name, test_kind) -> [tx, rx, count]
 _pending_counter_vals = {}  # key -> last_val
 _last_db_flush = 0.0
 _live_stats = {
@@ -4525,39 +4529,53 @@ def _stats_db_connect():
     return conn
 
 
+def _ensure_stats_schema(conn):
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS device_hourly (
+            hour_ts INTEGER NOT NULL,
+            dev_name TEXT NOT NULL,
+            tx_bytes INTEGER NOT NULL DEFAULT 0,
+            rx_bytes INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (hour_ts, dev_name)
+        );
+        CREATE TABLE IF NOT EXISTS profile_hourly (
+            hour_ts INTEGER NOT NULL,
+            profile_name TEXT NOT NULL,
+            tx_bytes INTEGER NOT NULL DEFAULT 0,
+            rx_bytes INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (hour_ts, profile_name)
+        );
+        CREATE TABLE IF NOT EXISTS isp_hourly (
+            hour_ts INTEGER NOT NULL,
+            isp_name TEXT NOT NULL,
+            tx_bytes INTEGER NOT NULL DEFAULT 0,
+            rx_bytes INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (hour_ts, isp_name)
+        );
+        CREATE TABLE IF NOT EXISTS test_usage_hourly (
+            hour_ts INTEGER NOT NULL,
+            isp_name TEXT NOT NULL,
+            tunnel_name TEXT NOT NULL,
+            test_kind TEXT NOT NULL DEFAULT 'general',
+            tx_bytes INTEGER NOT NULL DEFAULT 0,
+            rx_bytes INTEGER NOT NULL DEFAULT 0,
+            test_count INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (hour_ts, isp_name, tunnel_name, test_kind)
+        );
+        CREATE TABLE IF NOT EXISTS counter_state (
+            key TEXT PRIMARY KEY,
+            last_val INTEGER NOT NULL
+        );
+        """
+    )
+
+
 def _stats_db_init():
     with _stats_db_lock:
         conn = _stats_db_connect()
         try:
-            conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS device_hourly (
-                    hour_ts INTEGER NOT NULL,
-                    dev_name TEXT NOT NULL,
-                    tx_bytes INTEGER NOT NULL DEFAULT 0,
-                    rx_bytes INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (hour_ts, dev_name)
-                );
-                CREATE TABLE IF NOT EXISTS profile_hourly (
-                    hour_ts INTEGER NOT NULL,
-                    profile_name TEXT NOT NULL,
-                    tx_bytes INTEGER NOT NULL DEFAULT 0,
-                    rx_bytes INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (hour_ts, profile_name)
-                );
-                CREATE TABLE IF NOT EXISTS isp_hourly (
-                    hour_ts INTEGER NOT NULL,
-                    isp_name TEXT NOT NULL,
-                    tx_bytes INTEGER NOT NULL DEFAULT 0,
-                    rx_bytes INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (hour_ts, isp_name)
-                );
-                CREATE TABLE IF NOT EXISTS counter_state (
-                    key TEXT PRIMARY KEY,
-                    last_val INTEGER NOT NULL
-                );
-                """
-            )
+            _ensure_stats_schema(conn)
             for k, val in conn.execute("SELECT key, last_val FROM counter_state"):
                 _prev_mem_counters[k] = (int(val), 0.0)
             conn.commit()
@@ -4574,37 +4592,122 @@ def _resolve_isp_by_bind_ip(bind_ip):
     return None
 
 
-def _record_isp_probe_traffic(isp_name, rx_bytes, tx_bytes=0):
-    """Record speed/connectivity probe traffic into stats.db isp_hourly so ISP consumption stays accurate."""
-    if not isp_name or isp_name not in ISP_INFO:
-        return
+def _query_test_usage_bucket(conn, cutoff_ts=0):
+    where = "WHERE hour_ts >= ?" if cutoff_ts else ""
+    params = (int(cutoff_ts),) if cutoff_ts else ()
+    by_isp = {}
+    for isp, rx, tx, cnt in conn.execute(
+        f"SELECT isp_name, COALESCE(SUM(rx_bytes),0), COALESCE(SUM(tx_bytes),0), COALESCE(SUM(test_count),0) "
+        f"FROM test_usage_hourly {where} GROUP BY isp_name ORDER BY (SUM(rx_bytes)+SUM(tx_bytes)) DESC",
+        params,
+    ):
+        tot = int(rx) + int(tx)
+        by_isp[isp] = {"rx_bytes": int(rx), "tx_bytes": int(tx), "total_bytes": tot, "total_mb": round(tot / 1048576.0, 2), "tests": int(cnt)}
+    by_tunnel = {}
+    for tun, rx, tx, cnt in conn.execute(
+        f"SELECT tunnel_name, COALESCE(SUM(rx_bytes),0), COALESCE(SUM(tx_bytes),0), COALESCE(SUM(test_count),0) "
+        f"FROM test_usage_hourly {where} GROUP BY tunnel_name ORDER BY (SUM(rx_bytes)+SUM(tx_bytes)) DESC",
+        params,
+    ):
+        tot = int(rx) + int(tx)
+        by_tunnel[tun] = {"rx_bytes": int(rx), "tx_bytes": int(tx), "total_bytes": tot, "total_mb": round(tot / 1048576.0, 2), "tests": int(cnt)}
+    by_isp_tunnel = []
+    for isp, tun, rx, tx, cnt in conn.execute(
+        f"SELECT isp_name, tunnel_name, COALESCE(SUM(rx_bytes),0), COALESCE(SUM(tx_bytes),0), COALESCE(SUM(test_count),0) "
+        f"FROM test_usage_hourly {where} GROUP BY isp_name, tunnel_name ORDER BY (SUM(rx_bytes)+SUM(tx_bytes)) DESC",
+        params,
+    ):
+        tot = int(rx) + int(tx)
+        by_isp_tunnel.append({"isp": isp, "tunnel": tun, "rx_bytes": int(rx), "tx_bytes": int(tx), "total_bytes": tot, "total_mb": round(tot / 1048576.0, 2), "tests": int(cnt)})
+    total_rx = sum(v["rx_bytes"] for v in by_isp.values())
+    total_tx = sum(v["tx_bytes"] for v in by_isp.values())
+    total_b = total_rx + total_tx
+    return {
+        "total_rx_bytes": total_rx,
+        "total_tx_bytes": total_tx,
+        "total_bytes": total_b,
+        "total_mb": round(total_b / 1048576.0, 2),
+        "tests": sum(v["tests"] for v in by_isp.values()),
+        "by_isp": by_isp,
+        "by_tunnel": by_tunnel,
+        "by_isp_and_tunnel": by_isp_tunnel,
+    }
+
+
+def _write_test_usage_snapshot_locked(conn):
+    now_dt = datetime.now()
+    c24 = int((now_dt - timedelta(hours=24)).replace(minute=0, second=0, microsecond=0).timestamp())
+    c7d = int((now_dt - timedelta(days=7)).replace(minute=0, second=0, microsecond=0).timestamp())
+    snap = {
+        "updated_at": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "last_24h": _query_test_usage_bucket(conn, c24),
+        "last_7d": _query_test_usage_bucket(conn, c7d),
+        "all_time": _query_test_usage_bucket(conn, 0),
+    }
+    snap_dir = os.path.dirname(STATS_DB_FILE) or "."
+    snap_path = os.path.join(snap_dir, "test-usage.json")
+    fd, tmp_p = tempfile.mkstemp(prefix=".test_usage_", suffix=".json", dir=snap_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(snap, f, indent=2, ensure_ascii=False)
+        os.chmod(tmp_p, 0o640)
+        os.replace(tmp_p, snap_path)
+    finally:
+        if os.path.exists(tmp_p):
+            try:
+                os.remove(tmp_p)
+            except Exception:
+                pass
+
+
+def get_test_usage_report(hours=24):
+    """Query test-only consumption grouped by ISP and tunnel from stats.db (no UI exposure)."""
+    cutoff = int((datetime.now() - timedelta(hours=int(hours))).replace(minute=0, second=0, microsecond=0).timestamp()) if hours else 0
+    with _stats_db_lock:
+        conn = _stats_db_connect()
+        try:
+            _ensure_stats_schema(conn)
+            return _query_test_usage_bucket(conn, cutoff)
+        finally:
+            conn.close()
+
+
+def _record_isp_probe_traffic(isp_name, rx_bytes, tx_bytes=0, tunnel_name="", test_kind="general", count=1):
+    """Record speed/connectivity probe traffic into stats.db (isp_hourly + test_usage_hourly) & test-usage.json."""
+    eff_isp = (str(isp_name or "auto").strip() or "auto")
     rx_val = max(0, int(rx_bytes or 0))
     tx_val = max(0, int(tx_bytes or 0))
-    if rx_val <= 0 and tx_val <= 0:
+    cnt_val = max(0, int(count or 0))
+    t_label = (str(tunnel_name or "").strip() or "(unknown)")[:80]
+    k_label = (str(test_kind or "general").strip() or "general")[:32]
+    if rx_val <= 0 and tx_val <= 0 and cnt_val <= 0:
         return
     now_dt = datetime.now()
     hour_ts = int(now_dt.replace(minute=0, second=0, microsecond=0).timestamp())
     try:
-        db_dir = os.path.dirname(STATS_DB_FILE)
-        if not os.path.isfile(STATS_DB_FILE) and (not db_dir or os.path.isdir(db_dir)):
-            _stats_db_init()
         with _stats_lock:
-            cur = _pending_isp_deltas.setdefault((hour_ts, isp_name), [0, 0])
-            cur[0] += tx_val
-            cur[1] += rx_val
-            if os.path.isfile(STATS_DB_FILE):
-                _stats_flush_pending_locked()
+            if eff_isp in ISP_INFO and (rx_val > 0 or tx_val > 0):
+                cur = _pending_isp_deltas.setdefault((hour_ts, eff_isp), [0, 0])
+                cur[0] += tx_val
+                cur[1] += rx_val
+            tcur = _pending_test_deltas.setdefault((hour_ts, eff_isp, t_label, k_label), [0, 0, 0])
+            tcur[0] += tx_val
+            tcur[1] += rx_val
+            tcur[2] += cnt_val
+            _stats_flush_pending_locked()
     except Exception:
         pass
 
 
 def _stats_flush_pending_locked():
     global _last_db_flush
-    if not _pending_dev_deltas and not _pending_prof_deltas and not _pending_isp_deltas and not _pending_counter_vals:
+    if not _pending_dev_deltas and not _pending_prof_deltas and not _pending_isp_deltas and not _pending_test_deltas and not _pending_counter_vals:
         return
+    test_dirty = bool(_pending_test_deltas)
     with _stats_db_lock:
         conn = _stats_db_connect()
         try:
+            _ensure_stats_schema(conn)
             if _pending_dev_deltas:
                 conn.executemany(
                     "INSERT INTO device_hourly(hour_ts, dev_name, tx_bytes, rx_bytes) VALUES (?, ?, ?, ?) "
@@ -4626,6 +4729,14 @@ def _stats_flush_pending_locked():
                     [(hts, nm, tx, rx) for (hts, nm), (tx, rx) in _pending_isp_deltas.items()],
                 )
                 _pending_isp_deltas.clear()
+            if _pending_test_deltas:
+                conn.executemany(
+                    "INSERT INTO test_usage_hourly(hour_ts, isp_name, tunnel_name, test_kind, tx_bytes, rx_bytes, test_count) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(hour_ts, isp_name, tunnel_name, test_kind) DO UPDATE SET "
+                    "tx_bytes = tx_bytes + excluded.tx_bytes, rx_bytes = rx_bytes + excluded.rx_bytes, test_count = test_count + excluded.test_count",
+                    [(hts, isp, tun, kind, tx, rx, cnt) for (hts, isp, tun, kind), (tx, rx, cnt) in _pending_test_deltas.items()],
+                )
+                _pending_test_deltas.clear()
             if _pending_counter_vals:
                 conn.executemany(
                     "INSERT INTO counter_state(key, last_val) VALUES (?, ?) "
@@ -4634,6 +4745,8 @@ def _stats_flush_pending_locked():
                 )
                 _pending_counter_vals.clear()
             conn.commit()
+            if test_dirty:
+                _write_test_usage_snapshot_locked(conn)
             _last_db_flush = time.time()
         finally:
             conn.close()
@@ -6105,7 +6218,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                 if isp != "auto" and isp not in ISP_INFO:
                     raise ValueError("ISP نامعتبر است")
                 bind_ip = ISP_INFO[isp]["bind_ip"] if isp in ISP_INFO else None
-                data = test_profile_isolated(fn, bind_ip=bind_ip, with_speed=True, isp_name=(isp if isp in ISP_INFO else None))
+                data = test_profile_isolated(fn, bind_ip=bind_ip, with_speed=True, isp_name=(isp if isp in ISP_INFO else "auto"), test_kind="manual_profile")
                 data["isp"] = isp
                 if isp in ISP_INFO:
                     record_matrix_cell(fn, isp, data)
