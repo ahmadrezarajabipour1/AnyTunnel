@@ -99,6 +99,9 @@ def _extract_outbound_hosts(outbounds):
                 addr = ep.rsplit(":", 1)[0].strip("[]").lower()
                 if addr and not _is_ipv4_or_ipv6(addr) and _HOST_RE.match(addr):
                     hosts.add(addr)
+        direct_addr = str(st.get("address") or "").strip().lower()
+        if direct_addr and not _is_ipv4_or_ipv6(direct_addr) and _HOST_RE.match(direct_addr):
+            hosts.add(direct_addr)
     return sorted(hosts)
 
 
@@ -135,6 +138,48 @@ def pick_proxy_outbound(outbounds):
             ob_copy["tag"] = "proxy"
             return ob_copy
     raise ValueError("No valid proxy outbound found in input JSON")
+
+
+def expand_proxy_chain(outbounds, primary_tag="proxy", bind_ip=None, mark=SO_MARK):
+    """Return [primary, ...dialerProxy hops] with tags prefixed and sendThrough/mark applied on outermost hop."""
+    by_tag = {ob.get("tag"): ob for ob in (outbounds or []) if isinstance(ob, dict) and ob.get("tag")}
+    root = copy.deepcopy(pick_proxy_outbound(outbounds or []))
+    root["tag"] = primary_tag
+    chain = [root]
+    seen_orig = set()
+    hop_idx = 0
+    cur = root
+    while hop_idx < 8:
+        ss = cur.get("streamSettings") if isinstance(cur.get("streamSettings"), dict) else {}
+        so = ss.get("sockopt") if isinstance(ss.get("sockopt"), dict) else {}
+        dp = str(so.get("dialerProxy") or "").strip()
+        if not dp or dp in seen_orig or dp not in by_tag:
+            break
+        nxt_src = by_tag[dp]
+        if nxt_src.get("protocol") in ("freedom", "blackhole", "dns", None):
+            break
+        seen_orig.add(dp)
+        hop_idx += 1
+        new_hop_tag = f"{primary_tag}__hop{hop_idx}"
+        so["dialerProxy"] = new_hop_tag
+        cur.pop("sendThrough", None)
+        nxt = copy.deepcopy(nxt_src)
+        nxt["tag"] = new_hop_tag
+        chain.append(nxt)
+        cur = nxt
+
+    # Outermost outbound (last in dialerProxy chain) opens the network socket
+    outer = chain[-1]
+    outer_so = outer.setdefault("streamSettings", {}).setdefault("sockopt", {})
+    outer_so["mark"] = mark
+    outer_so["domainStrategy"] = "UseIPv4"
+    outer_so.setdefault("tcpKeepAliveIdle", 60)
+    outer_so.setdefault("tcpKeepAliveInterval", 15)
+    if bind_ip:
+        outer["sendThrough"] = bind_ip
+    elif len(chain) == 1:
+        pass
+    return chain
 
 
 def _make_tproxy_inbound(tag, port):
@@ -221,16 +266,10 @@ def build_gateway_config(client_cfg, include_device_routes=True):
     lan_dns_ip, default_tproxy_port, socks_port, isp_bindings = _load_network_config()
     isp_bind_map = {name: ip for name, _, ip in isp_bindings}
 
-    proxy_ob = pick_proxy_outbound(client_cfg.get("outbounds", []))
-    stream = proxy_ob.setdefault("streamSettings", {})
-    sockopt = stream.setdefault("sockopt", {})
-    sockopt["mark"] = SO_MARK
-    sockopt["domainStrategy"] = "UseIPv4"
-    sockopt.setdefault("tcpKeepAliveIdle", 60)
-    sockopt.setdefault("tcpKeepAliveInterval", 15)
+    proxy_chain = expand_proxy_chain(client_cfg.get("outbounds", []), primary_tag="proxy")
 
     inbounds = [_make_tproxy_inbound("tproxy-in", default_tproxy_port)]
-    outbounds = [proxy_ob]
+    outbounds = list(proxy_chain)
     routing_rules = [
         {
             "type": "field",
@@ -289,16 +328,12 @@ def build_gateway_config(client_cfg, include_device_routes=True):
                 if tag not in created_tags:
                     with open(prof_path, "r", encoding="utf-8") as pf:
                         p_json = json.load(pf)
-                    ob_dev = pick_proxy_outbound(p_json.get("outbounds", []))
-                    ob_dev["tag"] = tag
-                    dev_so = ob_dev.setdefault("streamSettings", {}).setdefault("sockopt", {})
-                    dev_so["mark"] = SO_MARK
-                    dev_so["domainStrategy"] = "UseIPv4"
-                    dev_so.setdefault("tcpKeepAliveIdle", 60)
-                    dev_so.setdefault("tcpKeepAliveInterval", 15)
-                    if isp in isp_bind_map:
-                        ob_dev["sendThrough"] = isp_bind_map[isp]
-                    outbounds.append(ob_dev)
+                    dev_chain = expand_proxy_chain(
+                        p_json.get("outbounds", []),
+                        primary_tag=tag,
+                        bind_ip=isp_bind_map.get(isp),
+                    )
+                    outbounds.extend(dev_chain)
                     created_tags.add(tag)
             else:
                 if bypass_iran_dev:
@@ -369,10 +404,8 @@ def build_gateway_config(client_cfg, include_device_routes=True):
         in_tag = f"tproxy-{isp_name}"
         out_tag = f"proxy-{isp_name}"
         inbounds.append(_make_tproxy_inbound(in_tag, port))
-        ob_isp = copy.deepcopy(proxy_ob)
-        ob_isp["tag"] = out_tag
-        ob_isp["sendThrough"] = bind_ip
-        outbounds.append(ob_isp)
+        isp_chain = expand_proxy_chain(client_cfg.get("outbounds", []), primary_tag=out_tag, bind_ip=bind_ip)
+        outbounds.extend(isp_chain)
         outbounds.append(_make_direct_outbound(f"direct-{isp_name}", bind_ip=bind_ip))
         routing_rules.append({
             "type": "field",

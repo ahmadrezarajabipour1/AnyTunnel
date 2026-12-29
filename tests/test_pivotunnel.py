@@ -581,6 +581,86 @@ class PivoTunnelTests(unittest.TestCase):
             srv._pending_test_deltas.clear()
             srv._pending_test_deltas.update(orig_tpend)
 
+    def test_protocol_parsers_hy2_socks_http_wgconf_chain_and_subs(self):
+        srv = self.srv
+        xa = self.xa
+
+        # 1. SOCKS5 & base64 userinfo variant
+        s_cfg = srv.parse_share_uri("socks5://alice:s3cr3t@198.51.100.10:1080#MySocks")
+        self.assertEqual(s_cfg["remarks"], "MySocks")
+        self.assertEqual(s_cfg["outbounds"][0]["protocol"], "socks")
+        self.assertEqual(s_cfg["outbounds"][0]["settings"]["servers"][0]["users"][0]["user"], "alice")
+        s_b64 = srv.parse_share_uri("socks://YWxpY2U6czNjcjN0@198.51.100.10:1080#B64Socks")
+        self.assertEqual(s_b64["outbounds"][0]["settings"]["servers"][0]["users"][0]["pass"], "s3cr3t")
+
+        # 2. HTTP / HTTPS proxy
+        h_cfg = srv.parse_share_uri("https://bob:pw@proxy.example.com:8443?sni=cdn.example.com#HttpsProxy")
+        self.assertEqual(h_cfg["outbounds"][0]["protocol"], "http")
+        self.assertEqual(h_cfg["outbounds"][0]["streamSettings"]["security"], "tls")
+        self.assertEqual(h_cfg["outbounds"][0]["streamSettings"]["tlsSettings"]["serverName"], "cdn.example.com")
+
+        # 3. Hysteria2 with salamander obfs, mport, pinSHA256 (no allowInsecure)
+        hy = srv.parse_share_uri(
+            "hy2://myauth@hy2.example.org:443?sni=hy2.example.org&obfs=salamander&obfs-password=obpw&mport=20000-30000&upmbps=20&downmbps=80&pinSHA256=abc123#MyHy2"
+        )
+        hy_ob = hy["outbounds"][0]
+        self.assertEqual(hy_ob["protocol"], "hysteria")
+        self.assertEqual(hy_ob["settings"]["address"], "hy2.example.org")
+        self.assertEqual(hy_ob["settings"]["port"], 443)
+        self.assertNotIn("allowInsecure", hy_ob["streamSettings"]["tlsSettings"])
+        self.assertEqual(hy_ob["streamSettings"]["tlsSettings"]["pinnedPeerCertSha256"], "abc123")
+        self.assertEqual(hy_ob["streamSettings"]["hysteriaSettings"]["udphop"]["port"], "20000-30000")
+        self.assertEqual(hy_ob["streamSettings"]["finalmask"]["udp"][0]["type"], "salamander")
+        hy_meta = srv.extract_cfg_meta(hy)
+        self.assertEqual(hy_meta["address"], "hy2.example.org")
+        self.assertIn("hy2.example.org", xa._extract_outbound_hosts([hy_ob]))
+
+        # 4. WireGuard .conf format
+        wg_conf = """
+        [Interface]
+        PrivateKey = PRIVKEY123=
+        Address = 10.7.0.2/32
+        MTU = 1380
+
+        [Peer]
+        PublicKey = PUBKEY456=
+        Endpoint = wg.example.net:51820
+        PersistentKeepalive = 20
+        """
+        wg_cfg = srv.parse_share_uri(wg_conf) if False else srv._parse_wireguard_conf(wg_conf)
+        self.assertEqual(wg_cfg["outbounds"][0]["protocol"], "wireguard")
+        self.assertEqual(wg_cfg["outbounds"][0]["settings"]["peers"][0]["endpoint"], "wg.example.net:51820")
+        self.assertEqual(wg_cfg["outbounds"][0]["settings"]["mtu"], 1380)
+
+        # 5. Chain builder + expand_proxy_chain preserves hops and puts sendThrough on outer hop
+        ch_cfg = srv.build_chain_config(
+            [
+                "hy2://myauth@198.51.100.20:443?sni=hy2.example.org#Entry",
+                "socks5://u:p@198.51.100.30:1080#Exit",
+            ],
+            remarks="TwoHop",
+        )
+        self.assertEqual(len(ch_cfg["outbounds"]), 2)
+        self.assertEqual(ch_cfg["outbounds"][0]["protocol"], "socks")
+        self.assertEqual(ch_cfg["outbounds"][0]["streamSettings"]["sockopt"]["dialerProxy"], "chain_hop_1")
+        expanded = xa.expand_proxy_chain(ch_cfg["outbounds"], primary_tag="dev_TwoHop__isp1", bind_ip="192.168.10.11")
+        self.assertEqual(len(expanded), 2)
+        self.assertEqual(expanded[0]["tag"], "dev_TwoHop__isp1")
+        self.assertEqual(expanded[0]["streamSettings"]["sockopt"]["dialerProxy"], "dev_TwoHop__isp1__hop1")
+        self.assertNotIn("sendThrough", expanded[0])
+        self.assertEqual(expanded[1]["tag"], "dev_TwoHop__isp1__hop1")
+        self.assertEqual(expanded[1]["sendThrough"], "192.168.10.11")
+
+        # 6. Subscription payload recognizes new schemes
+        sub_txt = "\n".join([
+            "hy2://pw@198.51.100.1:443?sni=s.com#HyNode",
+            "socks5://u:p@198.51.100.2:1080#SocksNode",
+            "http://u:p@198.51.100.3:8080#HttpNode",
+        ])
+        items, skipped = srv._decode_sub_payload(sub_txt)
+        self.assertEqual(skipped, 0)
+        self.assertEqual([it["protocol"] for it in items], ["hysteria", "socks", "http"])
+
 
 if __name__ == "__main__":
     unittest.main()

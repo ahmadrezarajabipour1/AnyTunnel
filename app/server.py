@@ -806,9 +806,123 @@ def b64_decode_padded(s):
         raise ValueError("کدگذاری Base64 در لینک کانفیگ نامعتبر است") from e
 
 
+def _parse_user_pass_host_port(scheme_prefix, raw_uri):
+    """Parse scheme://[user:pass@|b64(user:pass)@]host:port[?query][#frag] or b64(user:pass@host:port)."""
+    u = urlparse(raw_uri)
+    remark = unquote(u.fragment or "")
+    q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
+    host = (u.hostname or "").strip().strip("[]")
+    port_i = int(u.port or 0)
+    user = unquote(u.username or "")
+    pwd = unquote(u.password or "") if u.password is not None else ""
+    if not host or not port_i:
+        body = raw_uri[len(scheme_prefix):].split("#", 1)[0].split("?", 1)[0].strip().rstrip("/")
+        if "@" not in body and body:
+            dec = b64_decode_padded(unquote(body))
+            if "@" in dec:
+                creds, hp = dec.rsplit("@", 1)
+                if ":" in creds:
+                    user, pwd = creds.split(":", 1)
+                else:
+                    user, pwd = creds, ""
+                host, port_s = hp.rsplit(":", 1)
+                host = host.strip().strip("[]")
+                port_i = int(port_s.strip())
+    elif u.username and u.password is None and "@" in raw_uri:
+        # Handle v2rayN-style socks://base64(user:pass)@host:port
+        raw_ui = unquote(u.username or "")
+        if ":" not in raw_ui:
+            try:
+                dec_ui = b64_decode_padded(raw_ui)
+                if ":" in dec_ui:
+                    user, pwd = dec_ui.split(":", 1)
+            except Exception:
+                pass
+    if not host or not (1 <= port_i <= 65535):
+        raise ValueError(f"آدرس یا پورت لینک {scheme_prefix[:-3]} نامعتبر است")
+    return host, port_i, user, pwd, q, remark
+
+
+def _parse_wireguard_conf(raw_text):
+    """Parse standard WireGuard [Interface]/[Peer] .conf text into an Xray wireguard outbound config."""
+    section = ""
+    iface_kv = {}
+    peer_kv = {}
+    for raw_ln in (raw_text or "").splitlines():
+        ln = raw_ln.split("#", 1)[0].split(";", 1)[0].strip()
+        if not ln:
+            continue
+        if ln.startswith("[") and ln.endswith("]"):
+            section = ln[1:-1].strip().lower()
+            continue
+        if "=" not in ln:
+            continue
+        k, v = ln.split("=", 1)
+        k = k.strip().lower()
+        v = v.strip()
+        if section == "interface":
+            iface_kv[k] = v
+        elif section == "peer" and "publickey" not in peer_kv:
+            peer_kv[k] = v
+        elif section == "peer":
+            peer_kv.setdefault(k, v)
+    priv = iface_kv.get("privatekey", "").strip()
+    pub = peer_kv.get("publickey", "").strip()
+    ep = peer_kv.get("endpoint", "").strip()
+    if not priv or not pub or ":" not in ep:
+        raise ValueError("فایل WireGuard باید شامل PrivateKey، PublicKey و Endpoint معتبر باشد")
+    ep_host, ep_port_s = ep.rsplit(":", 1)
+    ep_host = ep_host.strip().strip("[]")
+    try:
+        ep_port = int(ep_port_s.strip())
+    except Exception:
+        raise ValueError("پورت Endpoint در فایل WireGuard نامعتبر است")
+    if not ep_host or not (1 <= ep_port <= 65535):
+        raise ValueError("Endpoint در فایل WireGuard نامعتبر است")
+    addresses = []
+    for part in (iface_kv.get("address") or "10.0.0.2/32").split(","):
+        p = part.strip()
+        if not p:
+            continue
+        if "/" not in p:
+            p += "/128" if ":" in p else "/32"
+        addresses.append(p)
+    if not addresses:
+        addresses = ["10.0.0.2/32"]
+    try:
+        mtu = int((iface_kv.get("mtu") or "1420").strip())
+        if not (576 <= mtu <= 9000):
+            mtu = 1420
+    except Exception:
+        mtu = 1420
+    try:
+        ka = int((peer_kv.get("persistentkeepalive") or "25").strip())
+    except Exception:
+        ka = 25
+    peer = {"publicKey": pub, "endpoint": f"[{ep_host}]:{ep_port}" if ":" in ep_host else f"{ep_host}:{ep_port}"}
+    psk = peer_kv.get("presharedkey", "").strip()
+    if psk:
+        peer["preSharedKey"] = psk
+    if ka > 0:
+        peer["keepAlive"] = ka
+    wg_settings = {"secretKey": priv, "address": addresses, "peers": [peer], "mtu": mtu, "noKernelTun": True}
+    res_raw = (iface_kv.get("reserved") or peer_kv.get("reserved") or "").strip()
+    if res_raw:
+        try:
+            wg_settings["reserved"] = [int(x.strip()) for x in res_raw.split(",") if x.strip()]
+        except Exception:
+            pass
+    return {
+        "log": {"loglevel": "warning"},
+        "remarks": f"wg_{ep_host}",
+        "outbounds": [{"tag": "proxy", "protocol": "wireguard", "settings": wg_settings}],
+    }
+
+
 def parse_share_uri(uri):
     uri = re.sub(r"[\r\n\t]+", "", (uri or "").strip())
-    if uri.startswith("vmess://"):
+    uri_l = uri.lower()
+    if uri_l.startswith("vmess://"):
         try:
             raw = b64_decode_padded(uri[8:])
             v = json.loads(raw)
@@ -874,7 +988,7 @@ def parse_share_uri(uri):
         }
         return {"log": {"loglevel": "warning"}, "remarks": v.get("ps", ""), "outbounds": [ob]}
 
-    if uri.startswith("vless://") or uri.startswith("trojan://"):
+    if uri_l.startswith("vless://") or uri_l.startswith("trojan://"):
         u = urlparse(uri)
         if not u.hostname or not u.port:
             raise ValueError("آدرس یا پورت لینک نامعتبر است")
@@ -943,7 +1057,7 @@ def parse_share_uri(uri):
             }
         return {"log": {"loglevel": "warning"}, "remarks": remark, "outbounds": [ob]}
 
-    if uri.startswith("ss://"):
+    if uri_l.startswith("ss://"):
         body = uri[5:]
         remark = ""
         if "#" in body:
@@ -984,7 +1098,7 @@ def parse_share_uri(uri):
         }
         return {"log": {"loglevel": "warning"}, "remarks": remark, "outbounds": [ob]}
 
-    if uri.startswith("wireguard://"):
+    if uri_l.startswith("wireguard://"):
         try:
             u = urlparse(uri)
             host = (u.hostname or "").strip().strip("[]")
@@ -1057,7 +1171,142 @@ def parse_share_uri(uri):
         }
         return {"log": {"loglevel": "warning"}, "remarks": remark, "outbounds": [ob]}
 
-    raise ValueError("فرمت ورودی باید JSON معتبر یا لینک vless:// / vmess:// / ss:// / trojan:// / wireguard:// باشد")
+    if uri_l.startswith(("socks://", "socks5://", "socks4://", "socks4a://")):
+        sch = uri_l.split("://", 1)[0]
+        host, port_i, user, pwd, q, remark = _parse_user_pass_host_port(sch + "://", uri)
+        srv_obj = {"address": host, "port": port_i}
+        if user or pwd:
+            srv_obj["users"] = [{"user": user, "pass": pwd, "level": 8}]
+        ver = (q.get("version") or ("4a" if sch == "socks4a" else ("4" if sch == "socks4" else ""))).strip().lower()
+        settings = {"servers": [srv_obj]}
+        if ver in ("4", "4a", "5"):
+            settings["version"] = ver
+        stream = {"network": "tcp"}
+        if (q.get("security") or "").lower() == "tls":
+            tls_s = {"serverName": q.get("sni") or host}
+            if q.get("fp"):
+                tls_s["fingerprint"] = q["fp"]
+            if q.get("pcs") or q.get("pinSHA256"):
+                tls_s["pinnedPeerCertSha256"] = (q.get("pcs") or q.get("pinSHA256") or "").strip()
+            stream["security"] = "tls"
+            stream["tlsSettings"] = tls_s
+        ob = {"tag": "proxy", "protocol": "socks", "settings": settings, "streamSettings": stream}
+        return {"log": {"loglevel": "warning"}, "remarks": remark, "outbounds": [ob]}
+
+    if uri_l.startswith(("http://", "https://")):
+        sch = uri_l.split("://", 1)[0]
+        host, port_i, user, pwd, q, remark = _parse_user_pass_host_port(sch + "://", uri)
+        srv_obj = {"address": host, "port": port_i}
+        if user or pwd:
+            srv_obj["users"] = [{"user": user, "pass": pwd}]
+        stream = {"network": "tcp"}
+        if sch == "https" or (q.get("security") or "").lower() == "tls":
+            tls_s = {"serverName": q.get("sni") or host}
+            if q.get("fp"):
+                tls_s["fingerprint"] = q["fp"]
+            if q.get("pcs") or q.get("pinSHA256"):
+                tls_s["pinnedPeerCertSha256"] = (q.get("pcs") or q.get("pinSHA256") or "").strip()
+            stream["security"] = "tls"
+            stream["tlsSettings"] = tls_s
+        ob = {"tag": "proxy", "protocol": "http", "settings": {"servers": [srv_obj]}, "streamSettings": stream}
+        return {"log": {"loglevel": "warning"}, "remarks": remark, "outbounds": [ob]}
+
+    if uri_l.startswith(("hy2://", "hysteria2://")):
+        sch = uri_l.split("://", 1)[0]
+        u = urlparse(uri)
+        host = (u.hostname or "").strip().strip("[]")
+        port_i = int(u.port or 443)
+        if not host or not (1 <= port_i <= 65535):
+            raise ValueError("آدرس یا پورت لینک Hysteria2 نامعتبر است")
+        auth_pw = unquote(u.username or "")
+        if u.password is not None:
+            auth_pw = f"{auth_pw}:{unquote(u.password)}"
+        remark = unquote(u.fragment or "")
+        q = {k: v[0] for k, v in parse_qs(u.query, keep_blank_values=True).items()}
+        hy_s = {"version": 2}
+        if auth_pw:
+            hy_s["auth"] = auth_pw
+        up_raw = (q.get("upmbps") or q.get("up") or "").strip()
+        dn_raw = (q.get("downmbps") or q.get("down") or "").strip()
+        if up_raw:
+            hy_s["up"] = f"{up_raw} mbps" if up_raw.isdigit() else up_raw
+        if dn_raw:
+            hy_s["down"] = f"{dn_raw} mbps" if dn_raw.isdigit() else dn_raw
+        mport = (q.get("mport") or q.get("udphop") or "").strip()
+        if mport:
+            try:
+                hop_iv = max(5, int((q.get("hop_interval") or "30").strip()))
+            except Exception:
+                hop_iv = 30
+            hy_s["udphop"] = {"port": mport, "interval": hop_iv}
+        tls_s = {"serverName": q.get("sni") or host}
+        if q.get("alpn"):
+            tls_s["alpn"] = [x.strip() for x in q["alpn"].split(",") if x.strip()]
+        pcs = (q.get("pinSHA256") or q.get("pcs") or "").strip()
+        if pcs:
+            tls_s["pinnedPeerCertSha256"] = pcs
+        stream = {
+            "network": "hysteria",
+            "security": "tls",
+            "tlsSettings": tls_s,
+            "hysteriaSettings": hy_s,
+        }
+        obfs = (q.get("obfs") or "").strip().lower()
+        obfs_pw = (q.get("obfs-password") or q.get("obfs_password") or "").strip()
+        if obfs == "salamander" and obfs_pw:
+            stream["finalmask"] = {"udp": [{"type": "salamander", "settings": {"password": obfs_pw}}]}
+        ob = {
+            "tag": "proxy",
+            "protocol": "hysteria",
+            "settings": {"version": 2, "address": host, "port": port_i},
+            "streamSettings": stream,
+        }
+        return {"log": {"loglevel": "warning"}, "remarks": remark, "outbounds": [ob]}
+
+    raise ValueError("فرمت ورودی باید JSON معتبر، فایل WireGuard .conf یا لینک vless:// / vmess:// / ss:// / trojan:// / wireguard:// / hy2:// / socks:// / http:// باشد")
+
+
+def build_chain_config(hops, remarks=""):
+    """Build a multi-hop Xray config using dialerProxy from [entry_hop, ..., exit_hop] names/URIs/JSON."""
+    if not isinstance(hops, list) or len(hops) < 2:
+        raise ValueError("برای ساخت زنجیره (Chain) حداقل ۲ هاپ لازم است")
+    if len(hops) > 6:
+        raise ValueError("حداکثر ۶ هاپ در یک زنجیره پشتیبانی می‌شود")
+    parsed_hops = []
+    for raw_hop in hops:
+        item = str(raw_hop or "").strip()
+        if not item:
+            raise ValueError("تمام هاپ‌های زنجیره باید مشخص شوند")
+        if item.startswith("{"):
+            h_cfg = json.loads(item)
+        elif "://" in item:
+            h_cfg = parse_share_uri(item)
+        elif "[interface]" in item.lower() and "[peer]" in item.lower():
+            h_cfg = _parse_wireguard_conf(item)
+        else:
+            p = safe_profile_path(safe_profile_name(item))
+            if not os.path.isfile(p):
+                raise FileNotFoundError(f"تونل زنجیره پیدا نشد: {item}")
+            with open(p, "r", encoding="utf-8") as f:
+                h_cfg = json.load(f)
+        chain_parts = _xray_apply.expand_proxy_chain(h_cfg.get("outbounds", []), primary_tag="proxy")
+        parsed_hops.append(copy.deepcopy(chain_parts[0]))
+
+    # Order from exit (proxy, index N-1) down to entry (hop_0, connects to internet).
+    rev = list(reversed(parsed_hops))
+    outbounds = []
+    for idx, ob in enumerate(rev):
+        ob_tag = "proxy" if idx == 0 else f"chain_hop_{idx}"
+        ob["tag"] = ob_tag
+        ob.pop("sendThrough", None)
+        ss = ob.setdefault("streamSettings", {})
+        so = ss.setdefault("sockopt", {})
+        if idx < len(rev) - 1:
+            so["dialerProxy"] = f"chain_hop_{idx + 1}"
+        else:
+            so.pop("dialerProxy", None)
+        outbounds.append(ob)
+    return {"log": {"loglevel": "warning"}, "remarks": (remarks or "chain").strip(), "outbounds": outbounds}
 
 
 def parse_input_config(raw_text):
@@ -1073,6 +1322,8 @@ def parse_input_config(raw_text):
             raise
         except Exception as e:
             raise ValueError("ساختار JSON نامعتبر است (خطای نحوی)") from e
+    elif "[interface]" in text.lower() and "[peer]" in text.lower():
+        cfg = _parse_wireguard_conf(text)
     else:
         cfg = parse_share_uri(text)
     gw = _xray_apply.build_gateway_config(cfg)
@@ -1111,7 +1362,14 @@ def _cfg_identity_key(cfg):
     elif "servers" in ob.get("settings", {}):
         s = ob["settings"]["servers"][0]
         addr, port = str(s.get("address", "")).lower(), str(s.get("port", ""))
-        cred = str(s.get("password") or "")
+        users = s.get("users") or []
+        u0 = str(users[0].get("user") or "") if users and isinstance(users[0], dict) else ""
+        cred = str(s.get("password") or u0 or "")
+    elif ob.get("settings", {}).get("address"):
+        st = ob["settings"]
+        addr, port = str(st.get("address", "")).lower(), str(st.get("port", ""))
+        hs = (ob.get("streamSettings") or {}).get("hysteriaSettings") or {}
+        cred = str(hs.get("auth") or "")
     ss = ob.get("streamSettings") or {}
     net = str(ss.get("network") or "tcp").lower()
     path = ""
@@ -1144,8 +1402,14 @@ def extract_cfg_meta(cfg):
     elif "servers" in ob.get("settings", {}):
         s = ob["settings"]["servers"][0]
         addr, port = s.get("address", ""), s.get("port", "")
+    elif ob.get("settings", {}).get("address"):
+        st = ob["settings"]
+        addr, port = st.get("address", ""), st.get("port", "")
     net = ob.get("streamSettings", {}).get("network", "tcp")
     sec = ob.get("streamSettings", {}).get("security", "none")
+    dp = ((ob.get("streamSettings") or {}).get("sockopt") or {}).get("dialerProxy")
+    if dp:
+        net = f"{net}+chain"
     return {"remarks": cfg.get("remarks", ""), "protocol": proto, "network": net, "security": sec, "address": addr, "port": port, "valid": True}
 
 
@@ -1987,29 +2251,45 @@ def measure_download_mbps(interface=None, socks_port=None):
 def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False, isp_name=None, tunnel_name=None, test_kind="general"):
     assert_safe_remote_host(meta.get("address", ""))
 
-    proto_l = str(meta.get("protocol") or "").lower()
+    ob_chain = _xray_apply.expand_proxy_chain(client_cfg.get("outbounds", []), primary_tag="proxy", bind_ip=bind_ip, mark=255)
+    outer_ob = ob_chain[-1]
+    outer_proto = str(outer_ob.get("protocol") or meta.get("protocol") or "").lower()
+    outer_addr, outer_port = meta.get("address", ""), meta.get("port", "")
+    outer_st = outer_ob.get("settings") or {}
+    if "vnext" in outer_st and outer_st["vnext"]:
+        outer_addr = outer_st["vnext"][0].get("address", "") or outer_addr
+        outer_port = outer_st["vnext"][0].get("port", "") or outer_port
+    elif "servers" in outer_st and outer_st["servers"]:
+        outer_addr = outer_st["servers"][0].get("address", "") or outer_addr
+        outer_port = outer_st["servers"][0].get("port", "") or outer_port
+    elif outer_st.get("address"):
+        outer_addr = outer_st.get("address", "") or outer_addr
+        outer_port = outer_st.get("port", "") or outer_port
+    if outer_addr:
+        assert_safe_remote_host(outer_addr)
+
     tcp_ms, tcp_ok, tcp_err = None, False, ""
-    if proto_l != "wireguard" and meta.get("address") and meta.get("port"):
+    if outer_proto not in ("wireguard", "hysteria") and outer_addr and outer_port:
         t0 = time.monotonic()
         try:
             if bind_ip:
-                ip4 = meta["address"]
+                ip4 = outer_addr
                 try:
                     ipaddress.IPv4Address(ip4)
                 except Exception:
-                    ip4 = _clean_resolve(ip4) or socket.getaddrinfo(ip4, int(meta["port"]), socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
-                with socket.create_connection((ip4, int(meta["port"])), timeout=2.5, source_address=(bind_ip, 0)):
+                    ip4 = _clean_resolve(ip4) or socket.getaddrinfo(ip4, int(outer_port), socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+                with socket.create_connection((ip4, int(outer_port)), timeout=2.5, source_address=(bind_ip, 0)):
                     tcp_ms = int((time.monotonic() - t0) * 1000)
                     tcp_ok = True
             else:
-                with socket.create_connection((meta["address"], int(meta["port"])), timeout=2.5):
+                with socket.create_connection((outer_addr, int(outer_port)), timeout=2.5):
                     tcp_ms = int((time.monotonic() - t0) * 1000)
                     tcp_ok = True
         except Exception:
             tcp_err = "TCP timeout/refused"
 
-    net_type = str(meta.get("network") or "tcp").lower()
-    if proto_l != "wireguard" and meta.get("address") and meta.get("port") and not tcp_ok and net_type in ("tcp", "ws", "grpc", "http", "h2", "httpupgrade", "splithttp", "xhttp"):
+    outer_net = str((outer_ob.get("streamSettings") or {}).get("network") or meta.get("network") or "tcp").lower()
+    if outer_proto not in ("wireguard", "hysteria") and outer_addr and outer_port and not tcp_ok and outer_net in ("tcp", "ws", "grpc", "http", "h2", "httpupgrade", "splithttp", "xhttp"):
         return {
             **_empty_ip_intel(),
             "tcp_ok": False,
@@ -2022,13 +2302,6 @@ def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False, is
             "error": "عدم پاسخگویی پورت سرور (TCP Timeout/Refused)",
         }
 
-    ob = _xray_apply.pick_proxy_outbound(client_cfg.get("outbounds", []))
-    sockopt = ob.setdefault("streamSettings", {}).setdefault("sockopt", {})
-    sockopt["mark"] = 255
-    if bind_ip:
-        ob["sendThrough"] = bind_ip
-        sockopt["domainStrategy"] = "UseIPv4"
-
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         free_port = s.getsockname()[1]
@@ -2036,7 +2309,7 @@ def _run_isolated_xray_test(client_cfg, meta, bind_ip=None, with_speed=False, is
     tmp_cfg = {
         "log": {"loglevel": "warning"},
         "inbounds": [{"port": free_port, "listen": "127.0.0.1", "protocol": "socks", "settings": {"auth": "noauth", "udp": True}}],
-        "outbounds": [ob],
+        "outbounds": ob_chain,
     }
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
         json.dump(tmp_cfg, tf)
@@ -4012,7 +4285,11 @@ def mt_test_isp(isp, mode):
 # ---------------- V2Ray Subscription Groups (v2rayNG / v2rayN Style) ----------------
 
 _subs_lock = threading.Lock()
-_SUB_SCHEMES = ("vmess://", "vless://", "ss://", "trojan://", "wireguard://")
+_SUB_SCHEMES = (
+    "vmess://", "vless://", "ss://", "trojan://", "wireguard://",
+    "hy2://", "hysteria2://", "socks://", "socks5://", "socks4://", "socks4a://",
+    "http://", "https://",
+)
 
 
 def _load_subs_data():
@@ -4154,7 +4431,7 @@ def _decode_sub_payload(raw_text):
         raise ValueError("پاسخ لینک اشتراک خالی است")
 
     lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-    if not any(ln.startswith(_SUB_SCHEMES) for ln in lines):
+    if not any(ln.lower().startswith(_SUB_SCHEMES) for ln in lines):
         compact = re.sub(r"\s+", "", txt)
         try:
             decoded = b64_decode_padded(compact)
@@ -4166,7 +4443,7 @@ def _decode_sub_payload(raw_text):
     skipped = 0
     seen_uris = set()
     for ln in lines:
-        if not ln.startswith(_SUB_SCHEMES):
+        if not ln.lower().startswith(_SUB_SCHEMES):
             continue
         if ln in seen_uris:
             continue
@@ -4190,7 +4467,7 @@ def _decode_sub_payload(raw_text):
             skipped += 1
 
     if not items:
-        raise ValueError("هیچ کانفیگ معتبری (vmess/vless/ss/trojan) در این اشتراک پیدا نشد")
+        raise ValueError("هیچ کانفیگ معتبری در این اشتراک پیدا نشد")
     return items, skipped
 
 
@@ -4380,7 +4657,7 @@ def subs_import_items(items_in):
 
 def subs_test_uri(uri, isp="auto", with_speed=None):
     raw = (uri or "").strip()
-    if not raw.startswith(_SUB_SCHEMES):
+    if not raw.lower().startswith(_SUB_SCHEMES):
         raise ValueError("فرمت لینک نامعتبر است")
     isp_key = (isp or "auto").strip()
     if isp_key not in ("auto", "all") and isp_key not in ISP_INFO:
@@ -6104,7 +6381,22 @@ class PanelHandler(BaseHTTPRequestHandler):
                     raise ValueError("عملیات نامعتبر")
                 self._json({"ok": True})
             elif path == "/api/profile/save":
-                cfg = parse_input_config(body.get("content", ""))
+                raw_name = (body.get("name", "") or "").strip()
+                if isinstance(body.get("chain_hops"), list) and body["chain_hops"]:
+                    cfg = build_chain_config(body["chain_hops"], remarks=raw_name)
+                    gw = _xray_apply.build_gateway_config(cfg)
+                    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+                        json.dump(gw, tf, indent=2, ensure_ascii=False)
+                        tmp_path = tf.name
+                    try:
+                        res = subprocess.run(["/usr/local/bin/xray", "run", "-test", "-c", tmp_path], capture_output=True, text=True)
+                        if res.returncode != 0:
+                            raise ValueError("ساختار زنجیره توسط هسته Xray تایید نشد")
+                    finally:
+                        if os.path.exists(tmp_path):
+                            os.remove(tmp_path)
+                else:
+                    cfg = parse_input_config(body.get("content", ""))
                 raw_name = (body.get("name", "") or "").strip()
                 if not raw_name:
                     rem = unicodedata.normalize("NFKD", cfg.get("remarks", "") or "")

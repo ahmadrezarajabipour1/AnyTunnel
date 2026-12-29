@@ -1875,17 +1875,40 @@
       <label for="profNameInput" class="stat-label" data-fa="نام تونل (اختیاری — در صورت خالی بودن از نام لینک ساخته می‌شود)">Tunnel Name (optional — derived from URI remark if empty)</label>
       <input id="profNameInput" class="ltr" placeholder="e.g. MyServerVPN" data-fa-ph="مثلا MyServerVPN" autocomplete="off" spellcheck="false">
     </div>
-    <div class="mb10">
-      <div class="row between mb4">
-        <label for="profContentInput" class="stat-label m0" data-fa="متن JSON یا لینک (vless://, vmess://, ss://, trojan://, wireguard://)">JSON Config or Share Link (vless://, vmess://, ss://, trojan://, wireguard://)</label>
-        <label class="file-lbl">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <span data-fa="انتخاب فایل">Choose File</span>
-          <input id="profFileInput" type="file" accept=".json,.txt" class="hidden">
-        </label>
-      </div>
-      <textarea id="profContentInput" class="ltr" placeholder='{"outbounds":[...]} or vless://… or vmess://…' data-fa-ph='{"outbounds":[...]} یا vless://… یا vmess://…' spellcheck="false"></textarea>
+    <div id="profTypeWrap" class="mb10">
+      <label for="profTypeSelect" class="stat-label" data-fa="روش یا پروتکل افزودن">Protocol / Input Mode</label>
+      <select id="profTypeSelect" class="ltr">
+        <option value="raw" data-fa="تشخیص خودکار (لینک / JSON / فایل .conf)">Auto-Detect (Share Link / JSON / .conf)</option>
+        <option value="vless">VLESS (Manual)</option>
+        <option value="vmess">VMess (Manual)</option>
+        <option value="trojan">Trojan (Manual)</option>
+        <option value="shadowsocks">Shadowsocks (Manual)</option>
+        <option value="socks">SOCKS 4/5 (Manual)</option>
+        <option value="http">HTTP / HTTPS (Manual)</option>
+        <option value="wireguard">WireGuard (Manual)</option>
+        <option value="hysteria2">Hysteria2 (Manual)</option>
+        <option value="chain" data-fa="زنجیره پروکسی (Chain / چند هاپ)">Proxy Chain (Multi-Hop dialerProxy)</option>
+      </select>
     </div>
+    <div id="profRawWrap" class="mb10">
+      <div class="row between wrap-row gap5 mb4">
+        <label for="profContentInput" class="stat-label m0" data-fa="متن JSON، فایل .conf یا لینک (vless://, vmess://, ss://, trojan://, wireguard://, hy2://, socks://, http://)">JSON, .conf, or Link (vless://, vmess://, ss://, trojan://, wireguard://, hy2://, socks://, http://)</label>
+        <div class="row gap5 wrap-row">
+          <button id="btnProfClipboard" type="button" class="btn-sm btn-ghost" data-fa="چسباندن از کلیپ‌بورد">Clipboard</button>
+          <label class="file-lbl">
+            <span data-fa="اسکن QR">QR Image</span>
+            <input id="profQrInput" type="file" accept="image/*" capture="environment" class="hidden">
+          </label>
+          <label class="file-lbl">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span data-fa="فایل">File</span>
+            <input id="profFileInput" type="file" accept=".json,.txt,.conf" class="hidden">
+          </label>
+        </div>
+      </div>
+      <textarea id="profContentInput" class="ltr" placeholder='{"outbounds":[...]} or vless:// / hy2:// / socks:// / http:// / [Interface]…' data-fa-ph='{"outbounds":[...]} یا vless:// / hy2:// / socks:// / http:// / فایل WireGuard…' spellcheck="false"></textarea>
+    </div>
+    <div id="profManualWrap" class="hidden mb10"></div>
     <label class="chk-lbl mb12">
       <input id="profApplyChk" type="checkbox" checked> <span data-fa="بلافاصله پس از ذخیره به عنوان تونل سراسری فعال شود">Activate as global default tunnel right after saving</span>
     </label>
@@ -6633,13 +6656,250 @@ async function testAllProfiles() {
   }
 }
 
+function renderManualProtoForm(mode) {
+  const wrap = document.getElementById('profManualWrap');
+  const rawWrap = document.getElementById('profRawWrap');
+  if (!wrap || !rawWrap) return;
+  if (!mode || mode === 'raw') {
+    wrap.classList.add('hidden');
+    wrap.innerHTML = '';
+    rawWrap.classList.remove('hidden');
+    return;
+  }
+  rawWrap.classList.add('hidden');
+  wrap.classList.remove('hidden');
+
+  if (mode === 'chain') {
+    const opts = (lastProfiles || []).map(p => {
+      const lbl = (p.name || p.filename || '').replace(/\.json$/i, '');
+      return `<option value="${esc(p.filename)}">${esc(lbl)} (${esc(p.protocol || '?')})</option>`;
+    }).join('');
+    wrap.innerHTML = `
+      <div class="stat-box">
+        <div class="hint mb8">${esc(T('Chain traffic through Hop 1 (Entry, connects to internet) -> Hop 2 (Exit, final IP), optionally Hop 3. Pick saved tunnels or paste any share link below.', 'مسیر عبور ترافیک از هاپ ۱ (ورودی متصل به اینترنت) به هاپ ۲ (خروجی نهایی) و در صورت نیاز هاپ ۳. می‌توانید از تونل‌های ذخیره‌شده انتخاب یا لینک مستقیم وارد کنید.'))}</div>
+        <div class="mb8">
+          <label class="stat-label">${esc(T('Hop 1 — Entry (Connects to Internet)', 'هاپ ۱ — ورودی (متصل به اینترنت)'))}</label>
+          <select class="ltr mb4" data-mf="hop1_sel"><option value="">${esc(T('-- Select saved tunnel or paste URI below --', '-- انتخاب تونل ذخیره یا درج لینک در کادر پایین --'))}</option>${opts}</select>
+          <input class="ltr" data-mf="hop1_uri" placeholder="${esc(T('Or paste vless:// / hy2:// / socks:// / wireguard://…', 'یا درج لینک مستقیم…'))}">
+        </div>
+        <div class="mb8">
+          <label class="stat-label">${esc(T('Hop 2 — Exit (Final Destination IP)', 'هاپ ۲ — خروجی (IP نهایی)'))}</label>
+          <select class="ltr mb4" data-mf="hop2_sel"><option value="">${esc(T('-- Select saved tunnel or paste URI below --', '-- انتخاب تونل ذخیره یا درج لینک در کادر پایین --'))}</option>${opts}</select>
+          <input class="ltr" data-mf="hop2_uri" placeholder="${esc(T('Or paste vless:// / socks:// / http://…', 'یا درج لینک مستقیم…'))}">
+        </div>
+        <div>
+          <label class="stat-label">${esc(T('Hop 3 — Optional Extra Exit', 'هاپ ۳ — اختیاری'))}</label>
+          <select class="ltr mb4" data-mf="hop3_sel"><option value="">${esc(T('-- None --', '-- هیچکدام --'))}</option>${opts}</select>
+          <input class="ltr" data-mf="hop3_uri" placeholder="${esc(T('Optional URI…', 'لینک اختیاری…'))}">
+        </div>
+      </div>`;
+    return;
+  }
+
+  const fld = (key, label, ph='', val='', type='text') =>
+    `<div><label class="stat-label">${esc(label)}</label><input class="ltr" type="${type}" data-mf="${esc(key)}" value="${esc(val)}" placeholder="${esc(ph)}"></div>`;
+  const sel = (key, label, items) =>
+    `<div><label class="stat-label">${esc(label)}</label><select class="ltr" data-mf="${esc(key)}">${items.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('')}</select></div>`;
+
+  let html = '<div class="stat-box"><div class="grid2">';
+  if (mode === 'vless' || mode === 'vmess' || mode === 'trojan') {
+    html += fld('address', T('Server Address', 'آدرس سرور'), 'example.com');
+    html += fld('port', T('Port', 'پورت'), '443', '443', 'number');
+    if (mode === 'trojan') {
+      html += fld('password', T('Password', 'رمز عبور'), 'secret-pass');
+    } else {
+      html += fld('uuid', 'UUID', '00000000-0000-0000-0000-000000000000');
+    }
+    if (mode === 'vless') {
+      html += fld('flow', T('Flow (optional)', 'Flow (اختیاری)'), 'xtls-rprx-vision');
+    } else if (mode === 'vmess') {
+      html += fld('aid', 'AlterID', '0', '0', 'number');
+      html += sel('scy', T('Security Cipher', 'رمزنگاری'), [['auto','auto'],['aes-128-gcm','aes-128-gcm'],['chacha20-poly1305','chacha20-poly1305'],['none','none']]);
+    }
+    html += sel('network', T('Transport', 'پروتکل انتقال'), [['tcp','tcp'],['ws','ws'],['grpc','grpc'],['xhttp','xhttp'],['httpupgrade','httpupgrade']]);
+    if (mode === 'vmess') {
+      html += sel('tls', 'TLS', [['none','none'],['tls','tls']]);
+    } else {
+      html += sel('security', T('Security', 'امنیت'), [['tls','tls'],['reality','reality'],['none','none']]);
+    }
+    html += fld('sni', 'SNI', 'example.com');
+    html += fld('fp', 'Fingerprint', 'chrome', 'chrome');
+    if (mode === 'vless') {
+      html += fld('pbk', 'Reality PublicKey (pbk)', '');
+      html += fld('sid', 'Reality ShortID (sid)', '');
+    }
+    html += fld('host', T('WS / HTTP Host', 'Host (برای WS/XHTTP)'), '');
+    html += fld('path', T('Path / ServiceName', 'Path یا ServiceName'), '/');
+  } else if (mode === 'shadowsocks') {
+    html += fld('address', T('Server Address', 'آدرس سرور'), '1.2.3.4');
+    html += fld('port', T('Port', 'پورت'), '8388', '8388', 'number');
+    html += sel('method', T('Method', 'متد رمزنگاری'), [
+      ['2022-blake3-aes-128-gcm','2022-blake3-aes-128-gcm'],
+      ['2022-blake3-aes-256-gcm','2022-blake3-aes-256-gcm'],
+      ['2022-blake3-chacha20-poly1305','2022-blake3-chacha20-poly1305'],
+      ['aes-256-gcm','aes-256-gcm'],
+      ['aes-128-gcm','aes-128-gcm'],
+      ['chacha20-ietf-poly1305','chacha20-ietf-poly1305'],
+    ]);
+    html += fld('password', T('Password', 'رمز عبور'), 'secret');
+  } else if (mode === 'socks') {
+    html += fld('address', T('Server Address', 'آدرس سرور'), '1.2.3.4');
+    html += fld('port', T('Port', 'پورت'), '1080', '1080', 'number');
+    html += sel('ver', T('SOCKS Version', 'نسخه SOCKS'), [['5','SOCKS5'],['4a','SOCKS4a'],['4','SOCKS4']]);
+    html += sel('security', T('Security', 'امنیت'), [['none','None'],['tls','TLS']]);
+    html += fld('user', T('Username (optional)', 'نام کاربری (اختیاری)'), '');
+    html += fld('password', T('Password (optional)', 'رمز عبور (اختیاری)'), '');
+  } else if (mode === 'http') {
+    html += fld('address', T('Proxy Host', 'آدرس پروکسی'), '1.2.3.4');
+    html += fld('port', T('Port', 'پورت'), '8080', '8080', 'number');
+    html += sel('scheme', T('Scheme', 'نوع اتصال'), [['http','HTTP'],['https','HTTPS (TLS)']]);
+    html += fld('sni', T('TLS SNI (if HTTPS)', 'SNI (در حالت HTTPS)'), '');
+    html += fld('user', T('Username (optional)', 'نام کاربری (اختیاری)'), '');
+    html += fld('password', T('Password (optional)', 'رمز عبور (اختیاری)'), '');
+  } else if (mode === 'wireguard') {
+    html += fld('address', T('Endpoint Host', 'آدرس سرور'), '1.2.3.4');
+    html += fld('port', T('Endpoint Port', 'پورت'), '51820', '51820', 'number');
+    html += fld('priv', 'PrivateKey', '');
+    html += fld('pub', 'PublicKey', '');
+    html += fld('psk', T('PreSharedKey (optional)', 'PreSharedKey (اختیاری)'), '');
+    html += fld('wg_addr', T('Local Address', 'آدرس لوکال'), '10.0.0.2/32', '10.0.0.2/32');
+    html += fld('mtu', 'MTU', '1420', '1420', 'number');
+    html += fld('reserved', T('Reserved (e.g. 0,0,0)', 'Reserved (اختیاری)'), '');
+  } else if (mode === 'hysteria2') {
+    html += fld('address', T('Server Address', 'آدرس سرور'), 'example.com');
+    html += fld('port', T('Port', 'پورت'), '443', '443', 'number');
+    html += fld('auth', T('Auth Password', 'رمز Auth'), '');
+    html += fld('sni', 'SNI', 'example.com');
+    html += fld('obfs_pw', T('Salamander Obfs Password (optional)', 'رمز Obfs Salamander (اختیاری)'), '');
+    html += fld('mport', T('Port Hopping (mport, optional)', 'Port Hopping (مثلاً 20000-30000)'), '');
+    html += fld('upmbps', T('Upload Mbps (optional)', 'آپلود Mbps (اختیاری)'), '');
+    html += fld('downmbps', T('Download Mbps (optional)', 'دانلود Mbps (اختیاری)'), '');
+    html += fld('pcs', T('Pinned Cert SHA256 (optional)', 'Pinned Cert SHA256 (اختیاری)'), '');
+  }
+  html += '</div></div>';
+  wrap.innerHTML = html;
+}
+
+function buildManualSharePayload(mode, remarkName) {
+  const wrap = document.getElementById('profManualWrap');
+  const g = k => {
+    const el = wrap ? wrap.querySelector(`[data-mf="${k}"]`) : null;
+    return el ? el.value.trim() : '';
+  };
+  const frag = remarkName ? `#${encodeURIComponent(remarkName)}` : '';
+  const addr = g('address');
+  const port = parseInt(g('port'), 10);
+
+  if (mode === 'chain') {
+    const h1 = g('hop1_uri') || g('hop1_sel');
+    const h2 = g('hop2_uri') || g('hop2_sel');
+    const h3 = g('hop3_uri') || g('hop3_sel');
+    const hops = [h1, h2, h3].filter(Boolean);
+    if (hops.length < 2) throw new Error(T('Select or paste at least 2 hops for Chain', 'برای زنجیره حداقل ۲ هاپ انتخاب یا وارد کنید'));
+    return { chain_hops: hops };
+  }
+  if (!addr || !port || port < 1 || port > 65535) {
+    throw new Error(T('Valid server address and port are required', 'آدرس سرور و پورت معتبر الزامی است'));
+  }
+  const hostFmt = addr.includes(':') ? `[${addr}]` : addr;
+
+  if (mode === 'vless' || mode === 'trojan') {
+    const cred = mode === 'vless' ? g('uuid') : g('password');
+    if (!cred) throw new Error(T('UUID / Password is required', 'UUID یا رمز عبور الزامی است'));
+    const p = new URLSearchParams();
+    p.set('type', g('network') || 'tcp');
+    p.set('security', g('security') || 'tls');
+    if (g('sni')) p.set('sni', g('sni'));
+    if (g('fp')) p.set('fp', g('fp'));
+    if (g('host')) p.set('host', g('host'));
+    if (g('path')) p.set('path', g('path'));
+    if (g('network') === 'grpc' && g('path')) p.set('serviceName', g('path'));
+    if (mode === 'vless') {
+      p.set('encryption', 'none');
+      if (g('flow')) p.set('flow', g('flow'));
+      if (g('pbk')) p.set('pbk', g('pbk'));
+      if (g('sid')) p.set('sid', g('sid'));
+    }
+    return { content: `${mode}://${encodeURIComponent(cred)}@${hostFmt}:${port}?${p.toString()}${frag}` };
+  }
+  if (mode === 'vmess') {
+    const id = g('uuid');
+    if (!id) throw new Error(T('UUID is required', 'UUID الزامی است'));
+    const obj = {
+      v: '2', ps: remarkName || addr, add: addr, port: String(port), id,
+      aid: String(parseInt(g('aid') || '0', 10) || 0),
+      scy: g('scy') || 'auto', net: g('network') || 'tcp',
+      type: 'none', host: g('host'), path: g('path') || '/',
+      tls: g('tls') || 'none', sni: g('sni'), fp: g('fp') || '',
+    };
+    const jsonBytes = new TextEncoder().encode(JSON.stringify(obj));
+    let bin = '';
+    jsonBytes.forEach(b => { bin += String.fromCharCode(b); });
+    return { content: 'vmess://' + btoa(bin) };
+  }
+  if (mode === 'shadowsocks') {
+    const method = g('method');
+    const pw = g('password');
+    if (!method || !pw) throw new Error(T('Method and password are required', 'متد و رمز عبور الزامی است'));
+    const ui = btoa(unescape(encodeURIComponent(`${method}:${pw}`)));
+    return { content: `ss://${ui}@${hostFmt}:${port}${frag}` };
+  }
+  if (mode === 'socks') {
+    const ver = g('ver') || '5';
+    const sch = ver === '4a' ? 'socks4a' : (ver === '4' ? 'socks4' : 'socks5');
+    const u = g('user'), pw = g('password');
+    const authPart = (u || pw) ? `${encodeURIComponent(u)}:${encodeURIComponent(pw)}@` : '';
+    const q = g('security') === 'tls' ? '?security=tls' : '';
+    return { content: `${sch}://${authPart}${hostFmt}:${port}${q}${frag}` };
+  }
+  if (mode === 'http') {
+    const sch = g('scheme') === 'https' ? 'https' : 'http';
+    const u = g('user'), pw = g('password');
+    const authPart = (u || pw) ? `${encodeURIComponent(u)}:${encodeURIComponent(pw)}@` : '';
+    const q = (sch === 'https' && g('sni')) ? `?sni=${encodeURIComponent(g('sni'))}` : '';
+    return { content: `${sch}://${authPart}${hostFmt}:${port}${q}${frag}` };
+  }
+  if (mode === 'wireguard') {
+    const priv = g('priv'), pub = g('pub');
+    if (!priv || !pub) throw new Error(T('PrivateKey and PublicKey are required', 'کلید خصوصی و عمومی الزامی است'));
+    const p = new URLSearchParams();
+    p.set('publickey', pub);
+    if (g('psk')) p.set('presharedkey', g('psk'));
+    if (g('wg_addr')) p.set('address', g('wg_addr'));
+    if (g('mtu')) p.set('mtu', g('mtu'));
+    if (g('reserved')) p.set('reserved', g('reserved'));
+    return { content: `wireguard://${encodeURIComponent(priv)}@${hostFmt}:${port}?${p.toString()}${frag}` };
+  }
+  if (mode === 'hysteria2') {
+    const auth = g('auth');
+    const p = new URLSearchParams();
+    if (g('sni')) p.set('sni', g('sni'));
+    if (g('obfs_pw')) { p.set('obfs', 'salamander'); p.set('obfs-password', g('obfs_pw')); }
+    if (g('mport')) p.set('mport', g('mport'));
+    if (g('upmbps')) p.set('upmbps', g('upmbps'));
+    if (g('downmbps')) p.set('downmbps', g('downmbps'));
+    if (g('pcs')) p.set('pinSHA256', g('pcs'));
+    const authPart = auth ? `${encodeURIComponent(auth)}@` : '';
+    const qs = p.toString();
+    return { content: `hy2://${authPart}${hostFmt}:${port}${qs ? '?' + qs : ''}${frag}` };
+  }
+  throw new Error('Unsupported mode');
+}
+
 function openAddModal() {
   document.getElementById('modalTitle').textContent = T('Add New Tunnel', 'افزودن تونل جدید');
   const inp = document.getElementById('profNameInput');
   inp.value = '';
   inp.disabled = false;
+  const selType = document.getElementById('profTypeSelect');
+  const typeWrap = document.getElementById('profTypeWrap');
+  if (typeWrap) typeWrap.classList.remove('hidden');
+  if (selType) selType.value = 'raw';
+  renderManualProtoForm('raw');
   document.getElementById('profContentInput').value = '';
   document.getElementById('profFileInput').value = '';
+  const qrInp = document.getElementById('profQrInput');
+  if (qrInp) qrInp.value = '';
   document.getElementById('profApplyChk').checked = true;
   openOverlayModal('editModal', inp);
 }
@@ -6651,6 +6911,11 @@ async function openEditModal(name) {
     const inp = document.getElementById('profNameInput');
     inp.value = d.name;
     inp.disabled = true;
+    const selType = document.getElementById('profTypeSelect');
+    const typeWrap = document.getElementById('profTypeWrap');
+    if (typeWrap) typeWrap.classList.add('hidden');
+    if (selType) selType.value = 'raw';
+    renderManualProtoForm('raw');
     document.getElementById('profContentInput').value = d.content;
     document.getElementById('profApplyChk').checked = false;
     openOverlayModal('editModal', document.getElementById('profContentInput'));
@@ -6663,15 +6928,62 @@ function closeModal() {
   closeOverlayModal('editModal');
 }
 
+async function pasteProfileClipboard() {
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.readText) {
+      throw new Error(T('Clipboard API is unavailable on this HTTP page; paste manually inside the text box.', 'دسترسی خودکار کلیپ‌بورد در این مرورگر/HTTP فعال نیست؛ متن را مستقیماً در کادر بچسبانید.'));
+    }
+    const txt = await navigator.clipboard.readText();
+    if (!txt || !txt.trim()) {
+      showToast(T('Clipboard is empty', 'کلیپ‌بورد خالی است'), false);
+      return;
+    }
+    document.getElementById('profTypeSelect').value = 'raw';
+    renderManualProtoForm('raw');
+    document.getElementById('profContentInput').value = txt.trim();
+    showToast(T('Pasted from clipboard', 'متن از کلیپ‌بورد وارد شد'));
+  } catch (e) {
+    showToast(e.message, false);
+  }
+}
+
+async function loadProfileQr(inp) {
+  const file = inp && inp.files && inp.files[0];
+  if (!file) return;
+  try {
+    if (typeof BarcodeDetector === 'undefined') {
+      throw new Error(T('This browser does not support built-in QR image decoding. Please paste the decoded link instead.', 'این مرورگر از رمزگشایی داخلی تصویر QR پشتیبانی نمی‌کند؛ لطفاً لینک متنی را وارد کنید.'));
+    }
+    const detector = new BarcodeDetector({ formats: ['qr_code'] });
+    const bmp = await createImageBitmap(file);
+    const codes = await detector.detect(bmp);
+    if (bmp && typeof bmp.close === 'function') bmp.close();
+    const raw = codes && codes[0] && codes[0].rawValue ? codes[0].rawValue.trim() : '';
+    if (!raw) {
+      throw new Error(T('No QR code detected in the selected image', 'کد QR معتبری در تصویر پیدا نشد'));
+    }
+    document.getElementById('profTypeSelect').value = 'raw';
+    renderManualProtoForm('raw');
+    document.getElementById('profContentInput').value = raw;
+    showToast(T('QR code imported', 'کد QR خوانده شد'));
+  } catch (e) {
+    showToast(e.message, false);
+  } finally {
+    inp.value = '';
+  }
+}
+
 function loadProfileFile(inp) {
   const file = inp.files[0];
   if (!file) return;
   const r = new FileReader();
   r.onload = () => {
+    document.getElementById('profTypeSelect').value = 'raw';
+    renderManualProtoForm('raw');
     document.getElementById('profContentInput').value = r.result;
     const nameEl = document.getElementById('profNameInput');
     if (!nameEl.disabled && !nameEl.value.trim()) {
-      nameEl.value = file.name.replace(/\.(json|txt)$/i, '');
+      nameEl.value = file.name.replace(/\.(json|txt|conf)$/i, '');
     }
   };
   r.readAsText(file, 'utf-8');
@@ -6683,13 +6995,20 @@ async function saveProfile() {
   btn.textContent = T('Validating…', 'در حال بررسی…');
   try {
     const name = document.getElementById('profNameInput').value.trim();
-    const content = document.getElementById('profContentInput').value;
+    const mode = (document.getElementById('profTypeSelect') && document.getElementById('profTypeSelect').value) || 'raw';
     const apply = document.getElementById('profApplyChk').checked;
+    let payload = { name, apply };
+    if (mode !== 'raw') {
+      const built = buildManualSharePayload(mode, name);
+      Object.assign(payload, built);
+    } else {
+      payload.content = document.getElementById('profContentInput').value;
+    }
     const res = await fetch('/api/profile/save', {
       method: 'POST',
       credentials: 'same-origin',
       headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken},
-      body: JSON.stringify({name, content, apply})
+      body: JSON.stringify(payload)
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || T('Save failed', 'خطا در ذخیره'));
@@ -7107,6 +7426,9 @@ document.getElementById('sitesList').addEventListener('click', async e => {
 document.getElementById('btnCloseModal1').addEventListener('click', closeModal);
 document.getElementById('btnCloseModal2').addEventListener('click', closeModal);
 document.getElementById('editModal').addEventListener('click', e => { if (e.target.id === 'editModal') closeModal(); });
+document.getElementById('profTypeSelect').addEventListener('change', e => renderManualProtoForm(e.target.value));
+document.getElementById('btnProfClipboard').addEventListener('click', pasteProfileClipboard);
+document.getElementById('profQrInput').addEventListener('change', e => loadProfileQr(e.target));
 document.getElementById('profFileInput').addEventListener('change', e => loadProfileFile(e.target));
 document.getElementById('btnSaveProf').addEventListener('click', saveProfile);
 
