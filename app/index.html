@@ -778,7 +778,13 @@
   .stats-item.is-clickable { cursor: pointer; transition: border-color 0.15s ease, transform 0.12s ease; }
   .stats-item.is-clickable:hover { border-color: rgba(56, 189, 248, 0.45); }
   .stats-item.is-site-active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35); }
+  .site-sort-btn {
+    background: none; border: none; color: inherit; font: inherit; font-weight: 700;
+    cursor: pointer; padding: 2px 0; display: inline-flex; align-items: center; gap: 4px;
+    transition: color 0.15s ease;
   }
+  .site-sort-btn:hover { color: var(--text); }
+  .site-sort-btn.is-active { color: #38bdf8; }
   .tl-col {
     flex: 1 0 18px; min-width: 16px; display: flex; flex-direction: column;
     align-items: center; justify-content: flex-end; gap: 4px; height: 100%;
@@ -2292,6 +2298,8 @@ let statsCache = null;
 let siteStatsCache = null;
 let siteFilterDevice = 'all';
 let siteFilterRange = '24h';
+let siteSortBy = 'total_bytes';
+let siteSortDir = 'desc';
 let liveRatesCache = {devices: {}, profiles: {}, isps: {}, total_bps: 0};
 let statsLiveTimer = null;
 let ispTestCache = {};
@@ -6010,10 +6018,8 @@ function renderDeviceSites(d) {
     const c = d.collector || {};
     if (c.active) {
       colB.className = 'badge b-ok fs11';
-      colB.textContent = T(
-        `NetFlow + SNI Active (${Number(c.records || 0).toLocaleString()} flows)`,
-        `پایش فعال (${Number(c.records || 0).toLocaleString()} جریان)`
-      );
+      const tzTxt = c.tzsp_active ? T('Direct+VPN SNI/QUIC/DNS', 'پوشش کامل Direct+VPN') : T('SNI/QUIC/DNS Active', 'SNI/QUIC/DNS فعال');
+      colB.textContent = `${tzTxt} · ${Number(c.records || 0).toLocaleString()} ${T('flows', 'جریان')}`;
     } else {
       colB.className = 'badge b-warn fs11';
       colB.textContent = T('Collector standby', 'در انتظار جریان شبکه');
@@ -6030,17 +6036,25 @@ function renderDeviceSites(d) {
     )}</div>`;
     return;
   }
-  const maxBytes = Math.max(1, Number(rows[0].total_bytes || 1));
+  const activeCol = d.sort_by || siteSortBy || 'total_bytes';
+  const activeDir = d.sort_dir || siteSortDir || 'desc';
+  const sortHdr = (col, label) => {
+    const isAct = activeCol === col;
+    const arrow = isAct ? (activeDir === 'asc' ? ' ▲' : ' ▼') : ' ⇅';
+    return `<button type="button" class="site-sort-btn ${isAct ? 'is-active' : ''}" data-sitesort="${esc(col)}" title="${esc(T('Sort by ' + label, 'مرتب‌سازی بر اساس ' + label))}">${esc(label)}<span class="fs10">${arrow}</span></button>`;
+  };
+  const maxBytes = Math.max(1, ...rows.map(r => Number(r.total_bytes || 0)));
   wrap.innerHTML = `
     <div class="site-tbl-wrap">
       <table class="site-tbl">
         <thead>
           <tr>
             <th>#</th>
-            <th>${T('Site / Destination IP', 'سایت / آدرس IP مقصد')}</th>
-            <th>${T('Total Volume', 'حجم کل')}</th>
-            <th>${T('Download ↓ / Upload ↑', 'دانلود ↓ / آپلود ↑')}</th>
-            <th>${T('Live / Avg Bandwidth', 'پهنای باند لحظه‌ای / میانگین')}</th>
+            <th>${sortHdr('site', T('Site / Destination IP', 'سایت / آدرس IP مقصد'))}</th>
+            <th>${sortHdr('total_bytes', T('Total Volume', 'حجم کل'))}</th>
+            <th>${sortHdr('rx_bytes', T('Download ↓', 'دانلود ↓'))}</th>
+            <th>${sortHdr('tx_bytes', T('Upload ↑', 'آپلود ↑'))}</th>
+            <th>${sortHdr('bw', T('Bandwidth', 'پهنای باند'))}</th>
           </tr>
         </thead>
         <tbody>
@@ -6065,7 +6079,8 @@ function renderDeviceSites(d) {
                   <div class="ltr num fw700">${formatBytes(r.total_bytes)} <span class="badge b-ok num" style="font-size:9px;padding:1px 5px">${esc(r.share_pct)}%</span></div>
                   <div class="bar-track" style="margin-top:4px;min-width:90px"><div class="bar-fill" style="width:${pctBar}%"></div></div>
                 </td>
-                <td class="ltr num site-meta">↓ ${formatBytes(r.rx_bytes)}<br>↑ ${formatBytes(r.tx_bytes)}</td>
+                <td class="ltr num site-meta fw700" style="color:var(--text-2)">↓ ${formatBytes(r.rx_bytes)}</td>
+                <td class="ltr num site-meta">↑ ${formatBytes(r.tx_bytes)}</td>
                 <td>${bwPill}</td>
               </tr>
             `;
@@ -6081,6 +6096,8 @@ async function loadDeviceSites(manual=false) {
     const params = new URLSearchParams();
     params.set('device', siteFilterDevice || 'all');
     params.set('limit', '150');
+    params.set('sort_by', siteSortBy || 'total_bytes');
+    params.set('sort_dir', siteSortDir || 'desc');
     const q = (document.getElementById('statsSiteSearchInput')?.value || '').trim();
     if (q) params.set('q', q);
 
@@ -7579,6 +7596,18 @@ document.getElementById('siteRangeChips').addEventListener('click', e => {
   if (siteFilterRange !== 'custom') loadDeviceSites(false);
 });
 document.getElementById('btnApplySiteCustom').addEventListener('click', () => loadDeviceSites(true));
+document.getElementById('statsSitesList').addEventListener('click', e => {
+  const sbtn = e.target.closest('button[data-sitesort]');
+  if (!sbtn) return;
+  const col = sbtn.dataset.sitesort;
+  if (siteSortBy === col) {
+    siteSortDir = (siteSortDir === 'desc') ? 'asc' : 'desc';
+  } else {
+    siteSortBy = col;
+    siteSortDir = (col === 'site') ? 'asc' : 'desc';
+  }
+  loadDeviceSites(false);
+});
 document.getElementById('statsDevicesList').addEventListener('click', e => {
   const card = e.target.closest('[data-statdev]');
   if (!card) return;

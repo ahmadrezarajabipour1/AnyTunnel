@@ -793,6 +793,64 @@ class PivoTunnelTests(unittest.TestCase):
         # 4. HTTP Host header parser
         self.assertEqual(srv.parse_http_host(b"GET / HTTP/1.1\r\nHost: WWW.Example.ORG:8080\r\n\r\n"), "example.org")
 
+        # 5. DNS CNAME chaining + HTTPS/SVCB ipv4hint
+        q_c = b"\x05watch\x07example\x03org\x00"
+        hdr_c = struct.pack("!HHHHHH", 0x5678, 0x8180, 1, 2, 0, 0)
+        q_sec = q_c + struct.pack("!HH", 65, 1)
+        rr1 = b"\xC0\x0C" + struct.pack("!HHIH", 5, 1, 60, len(b"\x03cdn\x06fastly\x03net\x00")) + b"\x03cdn\x06fastly\x03net\x00"
+        # HTTPS (type 65): prio=1, root target=\x00, SvcParam key=4 len=4 ip=151.101.1.1
+        svcb_rdata = struct.pack("!H", 1) + b"\x00" + struct.pack("!HH", 4, 4) + socket.inet_aton("151.101.1.1")
+        rr2 = struct.pack("!H", 0xC000 | (len(hdr_c + q_sec) + 12)) + struct.pack("!HHIH", 65, 1, 60, len(svcb_rdata)) + svcb_rdata
+        self.assertEqual(srv.parse_dns_answers(hdr_c + q_sec + rr1 + rr2), [("watch.example.org", "151.101.1.1")])
+
+        # 6. TZSP decoder (version=1, type=0, proto=Ethernet=1, end=1, Ethernet IPv4)
+        fake_ip4 = b"\x45\x00\x00\x14" + (b"\x00" * 16)
+        tzsp_pkt = b"\x01\x00\x00\x01\x01" + (b"\xaa" * 6) + (b"\xbb" * 6) + b"\x08\x00" + fake_ip4
+        self.assertEqual(srv.decode_tzsp_packet(tzsp_pkt), fake_ip4)
+
+        # 7. QUIC v1 Initial SNI decryption check (uses cryptography if installed; exercises OpenSSL libcrypto fallback too)
+        ecb_fn, _gcm_dec = srv._get_crypto_backend()
+        try:
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        except ImportError:
+            AESGCM = None
+        if ecb_fn and AESGCM is not None:
+            import hashlib, hmac as _hmac
+            host_q = b"video.example.com"
+            sni_e = struct.pack("!BH", 0, len(host_q)) + host_q
+            sni_x = struct.pack("!HH", 0, len(sni_e) + 2) + struct.pack("!H", len(sni_e)) + sni_e
+            ch_b = b"\x03\x03" + (b"\x00" * 32) + b"\x00" + struct.pack("!H", 2) + b"\x13\x01" + b"\x01\x00" + struct.pack("!H", len(sni_x)) + sni_x
+            hs_q = b"\x01" + struct.pack("!I", len(ch_b))[1:] + ch_b
+            if len(hs_q) > 63:
+                crypto_frame = b"\x06\x00" + struct.pack("!H", 0x4000 | len(hs_q)) + hs_q
+            else:
+                crypto_frame = b"\x06\x00" + bytes([len(hs_q)]) + hs_q
+            dcid = b"\x83\x94\xc8\xf0\x3e\x51\x57\x08"
+            salt = bytes.fromhex("38762cf7f55934b34d179ae6a4c80cadccbb7f0a")
+            init_sec = _hmac.new(salt, dcid, hashlib.sha256).digest()
+            c_sec = srv._hkdf_expand_label(init_sec, b"client in", 32)
+            q_key = srv._hkdf_expand_label(c_sec, b"quic key", 16)
+            q_iv = srv._hkdf_expand_label(c_sec, b"quic iv", 12)
+            q_hp = srv._hkdf_expand_label(c_sec, b"quic hp", 16)
+            pn_len = 2
+            pn_val = 42
+            nonce = bytearray(q_iv)
+            pn12 = pn_val.to_bytes(12, "big")
+            for idx in range(12):
+                nonce[idx] ^= pn12[idx]
+            pad_plain = bytes(crypto_frame) + (b"\x00" * 40)
+            ct_len = len(pad_plain) + 16
+            pkt_len_enc = struct.pack("!H", 0x4000 | (pn_len + ct_len))
+            aad_hdr = bytes([0xC0 | (pn_len - 1)]) + struct.pack("!I", 1) + bytes([len(dcid)]) + dcid + b"\x00\x00" + pkt_len_enc
+            pn_raw = pn_val.to_bytes(pn_len, "big")
+            ct = AESGCM(q_key).encrypt(bytes(nonce), pad_plain, aad_hdr + pn_raw)
+            sample = ct[4 - pn_len : 20 - pn_len]
+            mask = ecb_fn(q_hp, sample)
+            masked_b0 = (aad_hdr[0] ^ (mask[0] & 0x0F))
+            masked_pn = bytes(pn_raw[i] ^ mask[1 + i] for i in range(pn_len))
+            quic_pkt = bytes([masked_b0]) + aad_hdr[1:] + masked_pn + ct
+            self.assertEqual(srv.parse_quic_sni(quic_pkt), "video.example.com")
+
     def test_site_traffic_ingestion_filtering_sorting_and_timeframes(self):
         import time
 
@@ -806,6 +864,7 @@ class PivoTunnelTests(unittest.TestCase):
                 with srv._stats_lock:
                     srv._pending_site_hourly.clear()
                     srv._pending_site_minute.clear()
+                    srv._conn_domain_map.clear()
                     srv._flow_domain_map.clear()
                     srv._ip_domain_map.clear()
                     srv._site_live_buckets.clear()
@@ -813,20 +872,24 @@ class PivoTunnelTests(unittest.TestCase):
                     srv._dev_ip_name_map["192.168.10.51"] = "Phone"
 
                 now_ts = time.time()
-                srv._record_domain_hint("192.168.10.50", "142.250.1.1", "www.youtube.com", now_ts=now_ts)
-                srv._record_domain_hint("192.168.10.50", "172.64.155.209", "chatgpt.com", now_ts=now_ts)
+                # Shared Cloudflare CDN IP 172.64.155.209 on two concurrent ports: 56001->chatgpt.com, 56002->claude.ai
+                srv._record_domain_hint("192.168.10.50", "142.250.1.1", "www.youtube.com", now_ts=now_ts, client_port=50000, proto=6)
+                srv._record_domain_hint("192.168.10.50", "172.64.155.209", "chatgpt.com", now_ts=now_ts, client_port=56001, proto=6)
+                srv._record_domain_hint("192.168.10.50", "172.64.155.209", "claude.ai", now_ts=now_ts, client_port=56002, proto=6)
                 srv._record_domain_hint("192.168.10.51", "93.184.216.34", "example.com", now_ts=now_ts)
 
                 # Ingest recent (within 5m) and older (3 days ago) flows, plus noise that MUST be filtered out
                 n1 = srv._ingest_netflow_records([
                     ("192.168.10.50", 50000, "142.250.1.1", 443, 6, 10000),
-                    ("142.250.1.1", 443, "192.168.10.50", 50000, 6, 400000),   # youtube.com: 410000
-                    ("172.64.155.209", 443, "192.168.10.50", 50001, 6, 150000), # chatgpt.com: 150000
-                    ("93.184.216.34", 443, "192.168.10.51", 50002, 6, 999999),  # other device Phone
-                    ("192.168.10.11", 50795, "198.51.100.1", 443, 6, 888888),   # ISP bind IP (reserved) -> ignored
-                    ("192.168.10.50", 50005, "192.168.10.10", 8080, 6, 777777), # LAN-to-LAN -> ignored
+                    ("142.250.1.1", 443, "192.168.10.50", 50000, 6, 400000),     # youtube.com: tx=10k, rx=400k, tot=410k
+                    ("192.168.10.50", 56001, "172.64.155.209", 443, 6, 80000),
+                    ("172.64.155.209", 443, "192.168.10.50", 56001, 6, 150000),  # chatgpt.com: tx=80k, rx=150k, tot=230k
+                    ("172.64.155.209", 443, "192.168.10.50", 56002, 6, 50000),   # claude.ai:   tx=0,   rx=50k,  tot=50k
+                    ("93.184.216.34", 443, "192.168.10.51", 50002, 6, 999999),    # other device Phone
+                    ("192.168.10.11", 50795, "198.51.100.1", 443, 6, 888888),     # ISP bind IP (reserved) -> ignored
+                    ("192.168.10.50", 50005, "192.168.10.10", 8080, 6, 777777),   # LAN-to-LAN -> ignored
                 ], now_ts=now_ts)
-                self.assertEqual(n1, 4)
+                self.assertEqual(n1, 6)
 
                 old_ts = now_ts - 3 * 86400
                 srv._record_domain_hint("192.168.10.50", "1.1.1.1", "archive.org", now_ts=old_ts)
@@ -837,20 +900,28 @@ class PivoTunnelTests(unittest.TestCase):
                 with srv._stats_lock:
                     srv._stats_flush_pending_locked()
 
-                # Last 1h for Macbook M3: excludes Phone and excludes 3-day-old archive.org, sorted desc
+                # Last 1h for Macbook M3: 5-tuple separated chatgpt.com vs claude.ai behind shared IP!
                 r_1h = srv.get_device_sites_stats(device="Macbook M3", range_key="1h")
-                self.assertEqual([x["site"] for x in r_1h["sites"]], ["youtube.com", "chatgpt.com"])
+                self.assertEqual([x["site"] for x in r_1h["sites"]], ["youtube.com", "chatgpt.com", "claude.ai"])
                 self.assertEqual(r_1h["sites"][0]["rx_bytes"], 400000)
                 self.assertEqual(r_1h["sites"][0]["tx_bytes"], 10000)
-                self.assertEqual(r_1h["total_bytes"], 560000)
+                self.assertEqual(r_1h["total_bytes"], 690000)
 
-                # Last 7d for Macbook M3: archive.org (900000) now ranks #1!
+                # Multi-column sorting checks
+                r_tx = srv.get_device_sites_stats(device="Macbook M3", range_key="1h", sort_by="tx_bytes", sort_dir="desc")
+                self.assertEqual([x["site"] for x in r_tx["sites"]], ["chatgpt.com", "youtube.com", "claude.ai"])
+                r_rx_asc = srv.get_device_sites_stats(device="Macbook M3", range_key="1h", sort_by="rx_bytes", sort_dir="asc")
+                self.assertEqual([x["site"] for x in r_rx_asc["sites"]], ["claude.ai", "chatgpt.com", "youtube.com"])
+                r_name_asc = srv.get_device_sites_stats(device="Macbook M3", range_key="1h", sort_by="site", sort_dir="asc")
+                self.assertEqual([x["site"] for x in r_name_asc["sites"]], ["chatgpt.com", "claude.ai", "youtube.com"])
+
+                # Last 7d for Macbook M3: archive.org (900000) ranks #1
                 r_7d = srv.get_device_sites_stats(device="Macbook M3", range_key="7d")
-                self.assertEqual([x["site"] for x in r_7d["sites"]], ["archive.org", "youtube.com", "chatgpt.com"])
+                self.assertEqual([x["site"] for x in r_7d["sites"]], ["archive.org", "youtube.com", "chatgpt.com", "claude.ai"])
 
                 # Custom hours & query filter
-                r_q = srv.get_device_sites_stats(device="Macbook M3", hours=48, query="chat")
-                self.assertEqual([x["site"] for x in r_q["sites"]], ["chatgpt.com"])
+                r_q = srv.get_device_sites_stats(device="Macbook M3", hours=48, query="claude")
+                self.assertEqual([x["site"] for x in r_q["sites"]], ["claude.ai"])
         finally:
             if orig_skip_rdns is None:
                 os.environ.pop("PIVOTUNNEL_SKIP_RDNS", None)
@@ -860,6 +931,7 @@ class PivoTunnelTests(unittest.TestCase):
             with srv._stats_lock:
                 srv._pending_site_hourly.clear()
                 srv._pending_site_minute.clear()
+                srv._conn_domain_map.clear()
                 srv._flow_domain_map.clear()
                 srv._ip_domain_map.clear()
                 srv._site_live_buckets.clear()
