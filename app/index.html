@@ -1959,6 +1959,12 @@
       </div>
     </div>
     <div class="mb10">
+      <label for="devBwInput" class="stat-label" data-fa="حداکثر پهنای باند اینترنت">Max Internet Bandwidth</label>
+      <select id="devBwInput">
+        <option value="0" data-fa="نامحدود">Unlimited</option>
+      </select>
+    </div>
+    <div class="mb10">
       <label class="stat-label" data-fa="تونل V2Ray (در حالت VPN)">V2Ray Tunnel (in VPN mode)</label>
       <div id="devProfWrap">
         <input type="hidden" id="devProfInput" value="default">
@@ -3134,6 +3140,39 @@ function isIspEnabledInSettings(ispId) {
   return Array.isArray(enabledIspsCache) && enabledIspsCache.includes(ispId);
 }
 
+const BANDWIDTH_OPTIONS = [
+  {v: '1k', en: '1 kbit', fa: '1 kbit'},
+  {v: '2k', en: '2 kbit', fa: '2 kbit'},
+  {v: '4k', en: '4 kbit', fa: '4 kbit'},
+  {v: '8k', en: '8 kbit', fa: '8 kbit'},
+  {v: '16k', en: '16 kbit', fa: '16 kbit'},
+  {v: '32k', en: '32 kbit', fa: '32 kbit'},
+  {v: '64k', en: '64 kbit', fa: '64 kbit'},
+  {v: '128k', en: '128 kbit', fa: '128 kbit'},
+  {v: '256k', en: '256 kbit', fa: '256 kbit'},
+  {v: '512k', en: '512 kbit', fa: '512 kbit'},
+  {v: '1M', en: '1 Mbps', fa: '1 Mbps'},
+  {v: '2M', en: '2 Mbps', fa: '2 Mbps'},
+  {v: '4M', en: '4 Mbps', fa: '4 Mbps'},
+  {v: '8M', en: '8 Mbps', fa: '8 Mbps'},
+  {v: '16M', en: '16 Mbps', fa: '16 Mbps'},
+  {v: '32M', en: '32 Mbps', fa: '32 Mbps'},
+  {v: '64M', en: '64 Mbps', fa: '64 Mbps'},
+  {v: '100M', en: '100 Mbps', fa: '100 Mbps'},
+  {v: '0', en: 'Unlimited', fa: 'نامحدود'}
+];
+
+function formatBwLabel(val) {
+  const cur = (val && val !== '0') ? String(val).trim() : '0';
+  const hit = BANDWIDTH_OPTIONS.find(o => o.v === cur);
+  return hit ? T(hit.en, hit.fa) : (cur === '0' ? T('Unlimited', 'نامحدود') : cur);
+}
+
+function buildDeviceBwOptionsHtml(selectedBw) {
+  const cur = (selectedBw && selectedBw !== '0') ? String(selectedBw).trim() : '0';
+  return BANDWIDTH_OPTIONS.map(o => `<option value="${esc(o.v)}" ${cur === o.v ? 'selected' : ''}>${esc(T(o.en, o.fa))}</option>`).join('');
+}
+
 function buildDeviceIspOptionsHtml(selectedIsp) {
   const cur = (selectedIsp || 'auto').trim();
   const activeList = (Array.isArray(enabledIspsCache) ? enabledIspsCache : []).filter(k => ISP_LABELS[k]);
@@ -3559,14 +3598,16 @@ function renderDevices(devices) {
     const isAutoIsp = (d.mode === 'vpn') && !!d.auto_isp;
     const isAutoCfg = (d.mode === 'vpn') && !!d.auto_config;
     const bypassIran = d.bypass_iran !== false;
+    const bwLimit = (d.bw_limit && d.bw_limit !== '0') ? d.bw_limit : '0';
+    const bwBadgePart = (d.enabled && bwLimit !== '0') ? ` • ${T('Max', 'حداکثر')} ${esc(formatBwLabel(bwLimit))}` : '';
     const cands = Array.isArray(d.auto_profiles) ? d.auto_profiles : [];
     const candsOrigEsc = esc([...cands].sort().join(','));
     const profLabel = devProf === 'default' ? T(`Default (${activeDef})`, `پیش‌فرض (${activeDef})`) : devProf.replace(/\.json$/i, '');
     const stateBadge = !d.enabled
       ? `<span class="badge b-mute">${T('Disabled (Bypass)', 'غیرفعال (عادی)')}</span>`
       : (d.mode === 'vpn'
-          ? `<span class="badge b-ok">VPN • ${esc(profLabel)} • ${esc(ISP_LABELS[d.isp] || d.isp)}${isAutoCfg ? T(' • Auto (Best Tunnel+ISP)', ' • خودکار (بهترین تونل+ISP)') : (isAutoIsp ? T(' • Auto ISP', ' • ISP خودکار') : '')}${!bypassIran ? T(' • Full Tunnel', ' • کل ترافیک از تانل') : ''}</span>`
-          : `<span class="badge b-info">${T('Direct', 'مستقیم')} • ${esc(ISP_LABELS[d.isp] || d.isp)}</span>`);
+          ? `<span class="badge b-ok">VPN • ${esc(profLabel)} • ${esc(ISP_LABELS[d.isp] || d.isp)}${isAutoCfg ? T(' • Auto (Best Tunnel+ISP)', ' • خودکار (بهترین تونل+ISP)') : (isAutoIsp ? T(' • Auto ISP', ' • ISP خودکار') : '')}${!bypassIran ? T(' • Full Tunnel', ' • کل ترافیک از تانل') : ''}${bwBadgePart}</span>`
+          : `<span class="badge b-info">${T('Direct', 'مستقیم')} • ${esc(ISP_LABELS[d.isp] || d.isp)}${bwBadgePart}</span>`);
     const ipsList = (d.ips && d.ips.length) ? d.ips : [d.ip];
     const ipEsc = esc(d.ip);
     const ipsValEsc = esc(ipsList.join(', '));
@@ -3587,7 +3628,7 @@ function renderDevices(devices) {
           ? T('Local sites go direct; international traffic uses the tunnel.', 'سایت‌های ایرانی مستقیم (Direct) و غیرایرانی از Tunnel عبور می‌کنند.')
           : T('All traffic (local & international) routes through the tunnel.', 'کل ترافیک این دستگاه (ایرانی و غیرایرانی) از Tunnel عبور می‌کند.'));
     return `
-      <article class="entity-card ${d.enabled ? 'is-active' : ''}${selectedDevName === d.name ? ' is-selected' : ''}" data-dev-idx="${idx}" data-dev-name="${nameEsc}" data-orig-mode="${esc(d.mode)}" data-orig-isp="${esc(d.isp)}" data-orig-prof="${esc(devProf)}" data-orig-en="${d.enabled ? '1' : '0'}" data-orig-autoisp="${isAutoIsp ? '1' : '0'}" data-orig-autocfg="${isAutoCfg ? '1' : '0'}" data-orig-bypassir="${bypassIran ? '1' : '0'}" data-orig-cands="${candsOrigEsc}">
+      <article class="entity-card ${d.enabled ? 'is-active' : ''}${selectedDevName === d.name ? ' is-selected' : ''}" data-dev-idx="${idx}" data-dev-name="${nameEsc}" data-orig-mode="${esc(d.mode)}" data-orig-isp="${esc(d.isp)}" data-orig-prof="${esc(devProf)}" data-orig-en="${d.enabled ? '1' : '0'}" data-orig-autoisp="${isAutoIsp ? '1' : '0'}" data-orig-autocfg="${isAutoCfg ? '1' : '0'}" data-orig-bypassir="${bypassIran ? '1' : '0'}" data-orig-bw="${esc(bwLimit)}" data-orig-cands="${candsOrigEsc}">
         <div class="entity-head">
           <div style="min-width:0;flex:1">
             <div class="row wrap-row gap5">
@@ -3625,6 +3666,13 @@ function renderDevices(devices) {
             <label class="stat-label">${T('V2Ray Tunnel', 'تونل V2Ray')}</label>
             ${pdropHtml}
           </div>
+        </div>
+
+        <div>
+          <label class="stat-label">${T('Max Internet Bandwidth', 'حداکثر پهنای باند اینترنت')}</label>
+          <select class="dev-bw" aria-label="${esc(T(`Max internet bandwidth for ${d.name}`, `حداکثر پهنای باند اینترنت برای ${d.name}`))}">
+            ${buildDeviceBwOptionsHtml(bwLimit)}
+          </select>
         </div>
 
         <div class="stat-box row between m0" style="padding:7px 10px">
@@ -3697,6 +3745,8 @@ function updateCardDirtyState(card) {
   const autoCfg = (mode === 'vpn' && autoCfgChk && autoCfgChk.checked) ? '1' : '0';
   const bypassChk = card.querySelector('.dev-bypass-ir');
   const bypassIr = (bypassChk && !bypassChk.checked) ? '0' : '1';
+  const bwEl = card.querySelector('.dev-bw');
+  const bwVal = bwEl ? (bwEl.value || '0') : '0';
   const candsStr = collectCandProfiles(card, 'dev-cand').slice().sort().join(',');
   const dirty = (
     mode !== card.dataset.origMode ||
@@ -3706,6 +3756,7 @@ function updateCardDirtyState(card) {
     autoIsp !== (card.dataset.origAutoisp || '0') ||
     autoCfg !== (card.dataset.origAutocfg || '0') ||
     (mode === 'vpn' && bypassIr !== (card.dataset.origBypassir || '1')) ||
+    bwVal !== (card.dataset.origBw || '0') ||
     candsStr !== (card.dataset.origCands || '')
   );
   card.classList.toggle('is-dirty', dirty);
@@ -3782,6 +3833,12 @@ function openDevModal(editDev=null) {
   const devIspSel = document.getElementById('devIspInput');
   devIspSel.innerHTML = buildDeviceIspOptionsHtml(ispVal);
   devIspSel.value = ispVal;
+  const bwVal = (isEdit && editDev.bw_limit && editDev.bw_limit !== '0') ? editDev.bw_limit : '0';
+  const devBwSel = document.getElementById('devBwInput');
+  if (devBwSel) {
+    devBwSel.innerHTML = buildDeviceBwOptionsHtml(bwVal);
+    devBwSel.value = bwVal;
+  }
   document.getElementById('devEnabledInput').checked = isEdit ? !!editDev.enabled : true;
   document.getElementById('devAutoIspInput').checked = isEdit ? (modeVal === 'vpn' && !!editDev.auto_isp) : false;
   document.getElementById('devAutoCfgInput').checked = isEdit ? (modeVal === 'vpn' && !!editDev.auto_config) : false;
@@ -3823,6 +3880,8 @@ async function saveNewDevice() {
   const auto_profiles = (mode === 'vpn') ? collectCandProfiles(document.getElementById('devModalCandWrap'), 'dev-modal-cand') : [];
   const bypassEl = document.getElementById('devBypassIranInput');
   const bypass_iran = (mode === 'vpn') ? (bypassEl ? bypassEl.checked : true) : true;
+  const devBwEl = document.getElementById('devBwInput');
+  const bw_limit = devBwEl ? (devBwEl.value || '0') : '0';
   if (!ip) {
     showToast(T('Enter device IP address', 'آدرس IP دستگاه را وارد کنید'), false);
     document.getElementById('devIpInput').focus();
@@ -3842,7 +3901,7 @@ async function saveNewDevice() {
   try {
     const res = await api('/api/mt/device/set', {
       method: 'POST',
-      body: JSON.stringify({ip, ips: ip, orig_ip, orig_ips: orig_ip, mode, isp, profile, enabled, auto_isp, auto_config, auto_profiles, bypass_iran, comment})
+      body: JSON.stringify({ip, ips: ip, orig_ip, orig_ips: orig_ip, mode, isp, profile, enabled, auto_isp, auto_config, auto_profiles, bypass_iran, bw_limit, comment})
     });
     closeDevModal();
     const ispInfoTxt = (res && res.auto_config && res.profile && res.isp)
@@ -7702,6 +7761,8 @@ document.getElementById('devicesList').addEventListener('click', async e => {
     const auto_profiles = (mode === 'vpn') ? collectCandProfiles(card, 'dev-cand') : [];
     const bypassChk = card.querySelector('.dev-bypass-ir');
     const bypass_iran = (mode === 'vpn') ? (bypassChk ? bypassChk.checked : true) : true;
+    const bwEl = card.querySelector('.dev-bw');
+    const bw_limit = bwEl ? (bwEl.value || '0') : '0';
     const comment = btn.dataset.name;
     if (auto_config && !auto_profiles.length) {
       showToast(T('Select at least one tunnel for best-tunnel auto-switch', 'برای سوییچ خودکار روی بهترین تونل، حداقل یک تونل را تیک بزنید'), false);
@@ -7716,7 +7777,7 @@ document.getElementById('devicesList').addEventListener('click', async e => {
     try {
       const res = await api('/api/mt/device/set', {
         method: 'POST',
-        body: JSON.stringify({ip, ips, mode, isp, profile, enabled, auto_isp, auto_config, auto_profiles, bypass_iran, comment})
+        body: JSON.stringify({ip, ips, mode, isp, profile, enabled, auto_isp, auto_config, auto_profiles, bypass_iran, bw_limit, comment})
       });
       const ispTxt = (res && res.auto_config && res.profile && res.isp)
         ? T(` · Best: ${res.profile.replace(/\.json$/i, '')} via ${ISP_LABELS[res.isp] || res.isp}`, ` • بهترین: ${res.profile.replace(/\.json$/i, '')} روی ${ISP_LABELS[res.isp] || res.isp}`)

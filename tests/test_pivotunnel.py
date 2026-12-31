@@ -661,6 +661,97 @@ class PivoTunnelTests(unittest.TestCase):
         self.assertEqual(skipped, 0)
         self.assertEqual([it["protocol"] for it in items], ["hysteria", "socks", "http"])
 
+    def test_per_device_bandwidth_limit_normalization_queues_and_persistence(self):
+        srv = self.srv
+        for tier in ("1k", "2k", "4k", "8k", "16k", "32k", "64k", "128k", "256k", "512k", "1M", "2M", "4M", "8M", "16M", "32M", "64M", "100M"):
+            self.assertEqual(srv.normalize_bw_limit(tier), tier)
+            self.assertEqual(srv.normalize_bw_limit(tier.lower()), tier)
+        self.assertEqual(srv.normalize_bw_limit("128kbit"), "128k")
+        self.assertEqual(srv.normalize_bw_limit("16 Mbps"), "16M")
+        self.assertEqual(srv.normalize_bw_limit("8M/8M"), "8M")
+        for unl in ("0", "", None, "unlimited", "نامحدود", "0/0"):
+            self.assertEqual(srv.normalize_bw_limit(unl), "0")
+        with self.assertRaises(ValueError):
+            srv.normalize_bw_limit("999M", strict=True)
+        self.assertEqual(srv.normalize_bw_limit("999M", strict=False), "0")
+
+        # Empty/disabled/unlimited -> only cleanup command
+        empty_cmd = srv._ros_bw_queues_cmd({
+            "192.168.10.50": {"enabled": True, "bw_limit": "0", "comment": "Laptop"},
+            "192.168.10.51": {"enabled": False, "bw_limit": "8M", "comment": "DisabledDev"},
+        })
+        self.assertIn('/queue simple remove [find name~"^PivoBW:"];', empty_cmd)
+        self.assertNotIn("PivoBW:LAN-Exempt", empty_cmd)
+
+        # Multi-IP grouping + /32 before /24 + LAN-Exempt first
+        q_cmd = srv._ros_bw_queues_cmd({
+            "192.168.10.50": {"enabled": True, "bw_limit": "8M", "comment": "Laptop"},
+            "192.168.20.50": {"enabled": True, "bw_limit": "8M", "comment": "Laptop"},
+            "192.168.20.0/24": {"enabled": True, "bw_limit": "32M", "comment": "GuestNet"},
+        })
+        self.assertLess(q_cmd.index('name="PivoBW:LAN-Exempt"'), q_cmd.index('name="PivoBW:Laptop"'))
+        self.assertLess(q_cmd.index('name="PivoBW:Laptop"'), q_cmd.index('name="PivoBW:GuestNet"'))
+        self.assertIn("target=192.168.10.50/32,192.168.20.50/32 max-limit=8M/8M", q_cmd)
+        self.assertIn("target=192.168.20.0/24 max-limit=32M/32M", q_cmd)
+
+        # End-to-end mt_set_device & mt_delete_device with direct mode + queue sync (mocked SSH/xray)
+        orig_dr = srv.DEVICE_ROUTES_FILE
+        orig_en = srv.ENABLED_ISPS_FILE
+        orig_mt = srv.mt_ssh
+        orig_reapply = srv.reapply_active_xray
+        ssh_cmds = []
+        xray_calls = []
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                srv.DEVICE_ROUTES_FILE = os.path.join(tmpdir, "device-routes.json")
+                srv.ENABLED_ISPS_FILE = os.path.join(tmpdir, "enabled-isps.json")
+                first_isp = next(iter(srv.ISP_INFO.keys()))
+                with open(srv.ENABLED_ISPS_FILE, "w", encoding="utf-8") as f:
+                    json.dump({"enabled_isps": [first_isp]}, f)
+                srv.mt_ssh = lambda cmd, **kw: ssh_cmds.append(cmd) or ""
+                srv.reapply_active_xray = lambda **kw: xray_calls.append(True)
+
+                res = srv.mt_set_device(
+                    "192.168.10.50, 192.168.20.50",
+                    "direct",
+                    first_isp,
+                    True,
+                    "MacBook",
+                    bw_limit="4M",
+                )
+                self.assertEqual(res["bw_limit"], "4M")
+                self.assertEqual(len(xray_calls), 0)
+                self.assertIn("PivoBW:LAN-Exempt", ssh_cmds[-1])
+                self.assertIn('name="PivoBW:MacBook" target=192.168.10.50/32,192.168.20.50/32 max-limit=4M/4M', ssh_cmds[-1])
+                saved = srv.load_device_routes()
+                self.assertEqual(saved["192.168.10.50"]["bw_limit"], "4M")
+                self.assertEqual(saved["192.168.20.50"]["mode"], "direct")
+
+                # Setting unlimited removes device-routes entries & clears queues
+                res2 = srv.mt_set_device(
+                    "192.168.10.50, 192.168.20.50",
+                    "direct",
+                    first_isp,
+                    True,
+                    "MacBook",
+                    bw_limit="0",
+                )
+                self.assertEqual(res2["bw_limit"], "0")
+                self.assertEqual(srv.load_device_routes(), {})
+                self.assertNotIn("PivoBW:LAN-Exempt", ssh_cmds[-1])
+
+                # Re-apply cap and delete device cleans both entry and queue
+                srv.mt_set_device("192.168.10.50", "direct", first_isp, True, "MacBook", bw_limit="64k")
+                self.assertIn("192.168.10.50", srv.load_device_routes())
+                srv.mt_delete_device("192.168.10.50")
+                self.assertEqual(srv.load_device_routes(), {})
+                self.assertNotIn("PivoBW:LAN-Exempt", ssh_cmds[-1])
+        finally:
+            srv.DEVICE_ROUTES_FILE = orig_dr
+            srv.ENABLED_ISPS_FILE = orig_en
+            srv.mt_ssh = orig_mt
+            srv.reapply_active_xray = orig_reapply
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -44,6 +44,12 @@ ABUSEIPDB_FILE = os.path.join(DATA_DIR, "abuseipdb.json")
 SUBS_FILE = os.path.join(DATA_DIR, "v2ray-subs.json")
 STATS_DB_FILE = os.path.join(DATA_DIR, "stats.db")
 ALLOWED_AUTO_INTERVALS = (0, 5, 10, 15, 30, 60, 120)
+BANDWIDTH_LIMIT_TIERS = (
+    "1k", "2k", "4k", "8k", "16k",
+    "32k", "64k", "128k", "256k", "512k",
+    "1M", "2M", "4M", "8M", "16M", "32M", "64M", "100M", "0",
+)
+_BW_CANONICAL_MAP = {t.lower(): t for t in BANDWIDTH_LIMIT_TIERS if t != "0"}
 MT_KEY = os.path.join(DATA_DIR, "mt_id_rsa")
 MT_KNOWN_HOSTS = os.path.join(DATA_DIR, "known_hosts")
 MT_HOST = "192.168.10.1"
@@ -3851,6 +3857,7 @@ def mt_get_overview():
         auto_config = bool(dr.get("auto_config", False)) if isinstance(dr, dict) else False
         auto_profiles = _normalize_auto_profiles(dr.get("auto_profiles", [])) if isinstance(dr, dict) else []
         bypass_iran = bool(dr.get("bypass_iran", True)) if isinstance(dr, dict) else True
+        bw_limit = normalize_bw_limit(dr.get("bw_limit", "0"), strict=False) if isinstance(dr, dict) else "0"
         dev_name = (cmt or src).strip()
         grp_key = dev_name.lower()
         if grp_key not in dev_groups:
@@ -3866,6 +3873,7 @@ def mt_get_overview():
                 "auto_config": auto_config,
                 "auto_profiles": auto_profiles,
                 "bypass_iran": bypass_iran,
+                "bw_limit": bw_limit,
                 "enabled": not disabled,
                 "bytes": st_b,
                 "packets": st_p,
@@ -3880,6 +3888,8 @@ def mt_get_overview():
                 g["mode"] = mode
                 g["isp"] = isp
                 g["bypass_iran"] = bypass_iran
+                if bw_limit != "0":
+                    g["bw_limit"] = bw_limit
                 if prof and prof != "default":
                     g["profile"] = prof
                 if auto_isp:
@@ -3897,6 +3907,8 @@ def mt_get_overview():
                     g["auto_profiles"] = auto_profiles
                 if not bypass_iran:
                     g["bypass_iran"] = False
+                if bw_limit != "0" and g.get("bw_limit", "0") == "0":
+                    g["bw_limit"] = bw_limit
             try:
                 g["bytes"] = str(int(g["bytes"]) + int(st_b))
                 g["packets"] = str(int(g["packets"]) + int(st_p))
@@ -3995,7 +4007,97 @@ def _parse_device_ips(ip_input):
     return ips
 
 
-def mt_set_device(ip_str, mode, isp, enabled, comment, profile="default", orig_ip=None, orig_ips=None, auto_isp=False, auto_config=False, auto_profiles=None, bypass_iran=True):
+def normalize_bw_limit(val, strict=True):
+    """Normalize a per-device bandwidth limit ('0' for unlimited, or '32k'..'100M')."""
+    if val is None or val is False:
+        return "0"
+    raw = str(val).strip()
+    if "/" in raw:
+        raw = raw.split("/", 1)[0].strip()
+    low = re.sub(r"\s+", "", raw.lower())
+    if low in ("", "0", "unlimited", "none", "off", "نامحدود"):
+        return "0"
+    for suffix in ("bit/s", "bits/s", "bps", "bit", "b/s"):
+        if low.endswith(suffix):
+            low = low[: -len(suffix)]
+            break
+    if low in _BW_CANONICAL_MAP:
+        return _BW_CANONICAL_MAP[low]
+    if strict:
+        raise ValueError("محدودیت پهنای باند نامعتبر است")
+    return "0"
+
+
+def _bw_queue_name(label, used_names=None):
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", (label or "").strip()).strip("_") or "device"
+    base = f"PivoBW:{slug[:38]}"
+    if used_names is None or base not in used_names:
+        return base
+    suffix = hashlib.md5(label.lower().encode("utf-8")).hexdigest()[:4]
+    return f"PivoBW:{slug[:33]}_{suffix}"
+
+
+def _ros_bw_queues_cmd(dev_routes, cfg=None):
+    """Generate idempotent RouterOS /queue simple commands for active bandwidth-limited devices."""
+    grouped = {}
+    used_names = set()
+    for ip, entry in sorted((dev_routes or {}).items()):
+        if not isinstance(entry, dict) or not entry.get("enabled", True):
+            continue
+        bw = normalize_bw_limit(entry.get("bw_limit", "0"), strict=False)
+        if bw == "0":
+            continue
+        label = sanitize_comment(entry.get("comment") or ip, ip)
+        grp_key = label.lower()
+        if grp_key not in grouped:
+            qname = _bw_queue_name(label, used_names)
+            used_names.add(qname)
+            grouped[grp_key] = {"name": qname, "label": label, "ips": [ip], "bw": bw}
+        else:
+            if ip not in grouped[grp_key]["ips"]:
+                grouped[grp_key]["ips"].append(ip)
+
+    if not grouped:
+        return '/queue simple remove [find name~"^PivoBW:"]; '
+
+    lan_excl = _lan_exclude_cidr(cfg)
+
+    def _prefix_score(item):
+        lens = []
+        for x in item["ips"]:
+            try:
+                lens.append(ipaddress.IPv4Network(x, strict=False).prefixlen)
+            except Exception:
+                lens.append(32)
+        return (-max(lens), item["name"])
+
+    def _emit_add(attrs):
+        return (
+            f':if ([:len $qhead] > 0) do={{ /queue simple add {attrs} place-before=($qhead->0); }} '
+            f'else={{ /queue simple add {attrs}; }}; '
+        )
+
+    parts = [
+        '/queue simple remove [find name~"^PivoBW:"]; ',
+        ':local qhead [/queue simple find]; ',
+        _emit_add(
+            f'name="PivoBW:LAN-Exempt" target="{lan_excl}" dst="{lan_excl}" '
+            f'max-limit=0/0 queue=default/default disabled=no comment="PivoTunnel LAN Exempt"'
+        ),
+    ]
+    for item in sorted(grouped.values(), key=_prefix_score):
+        targets = ",".join(x if "/" in x else f"{x}/32" for x in item["ips"])
+        bw = item["bw"]
+        parts.append(
+            _emit_add(
+                f'name="{item["name"]}" target={targets} max-limit={bw}/{bw} '
+                f'disabled=no comment="PivoBW:{item["label"]}"'
+            )
+        )
+    return "".join(parts)
+
+
+def mt_set_device(ip_str, mode, isp, enabled, comment, profile="default", orig_ip=None, orig_ips=None, auto_isp=False, auto_config=False, auto_profiles=None, bypass_iran=True, bw_limit="0"):
     ips = _parse_device_ips(ip_str)
     old_ips = []
     if orig_ips:
@@ -4006,6 +4108,7 @@ def mt_set_device(ip_str, mode, isp, enabled, comment, profile="default", orig_i
         raise ValueError("حالت اتصال نامعتبر است")
     if isp != "auto" and isp not in ISP_INFO:
         raise ValueError("سرویس‌دهنده نامعتبر است")
+    bw_val = normalize_bw_limit(bw_limit, strict=True)
 
     prof_val = (profile or "default").strip()
     if prof_val != "default":
@@ -4078,6 +4181,36 @@ def mt_set_device(ip_str, mode, isp, enabled, comment, profile="default", orig_i
         return f'/ip firewall mangle remove [find chain=postrouting dst-address="{ip_val}" comment~"^RX:"]; '
 
     safe_cmt = sanitize_comment(comment, ips[0])
+    has_custom_cfg = (
+        (mode == "vpn" and (prof_val != "default" or auto_isp_flag or auto_cfg_flag or cands or not bypass_iran_flag))
+        or bw_val != "0"
+    )
+    desired_entry = None
+    if has_custom_cfg:
+        desired_entry = {
+            "mode": mode,
+            "profile": prof_val if mode == "vpn" else "default",
+            "isp": isp,
+            "enabled": (disabled_str == "no"),
+            "auto_isp": auto_isp_flag,
+            "auto_config": auto_cfg_flag,
+            "auto_profiles": cands,
+            "bypass_iran": bypass_iran_flag,
+            "bw_limit": bw_val,
+            "comment": safe_cmt,
+        }
+
+    with _dev_routes_lock:
+        snapshot_routes = copy.deepcopy(load_device_routes())
+    for old_ip in old_ips:
+        if old_ip not in ips:
+            snapshot_routes.pop(old_ip, None)
+    for ip in ips:
+        if desired_entry is not None:
+            snapshot_routes[ip] = dict(desired_entry)
+        else:
+            snapshot_routes.pop(ip, None)
+
     ros_parts = [":local ids; :local rxids; "]
     for old_ip in old_ips:
         if old_ip not in ips:
@@ -4099,6 +4232,7 @@ def mt_set_device(ip_str, mode, isp, enabled, comment, profile="default", orig_i
             + _rx_counter_cmd(ip, True, safe_cmt)
             + acl_cmd
         )
+    ros_parts.append(_ros_bw_queues_cmd(snapshot_routes, cfg))
     mt_ssh("".join(ros_parts))
 
     def _affects_xray(entry):
@@ -4129,22 +4263,9 @@ def mt_set_device(ip_str, mode, isp, enabled, comment, profile="default", orig_i
                 del dev_routes[old_ip]
                 routes_changed = True
         for ip in ips:
-            if mode == "vpn" and (prof_val != "default" or auto_isp_flag or auto_cfg_flag or cands or not bypass_iran_flag):
-                new_entry = {
-                    "mode": "vpn",
-                    "profile": prof_val,
-                    "isp": isp,
-                    "enabled": (disabled_str == "no"),
-                    "auto_isp": auto_isp_flag,
-                    "auto_config": auto_cfg_flag,
-                    "auto_profiles": cands,
-                    "bypass_iran": bypass_iran_flag,
-                }
-            else:
-                new_entry = None
-
             old_entry = dev_routes.get(ip)
-            if new_entry is not None:
+            if desired_entry is not None:
+                new_entry = dict(desired_entry)
                 if old_entry != new_entry:
                     if _xray_sig(old_entry) != _xray_sig(new_entry):
                         xray_routes_changed = True
@@ -4171,13 +4292,19 @@ def mt_set_device(ip_str, mode, isp, enabled, comment, profile="default", orig_i
         "auto_config": auto_cfg_flag,
         "auto_profiles": cands,
         "bypass_iran": bypass_iran_flag,
+        "bw_limit": bw_val,
         "enabled": disabled_str == "no",
     }
 
 
 def mt_delete_device(ip_str):
     ips = _parse_device_ips(ip_str)
-    mark_re = _ros_mark_regex()
+    cfg = get_network_config()
+    mark_re = _ros_mark_regex(cfg)
+    with _dev_routes_lock:
+        snapshot_routes = copy.deepcopy(load_device_routes())
+    for ip in ips:
+        snapshot_routes.pop(ip, None)
     ros_parts = []
     for ip in ips:
         ros_parts.append(
@@ -4185,6 +4312,7 @@ def mt_delete_device(ip_str):
             f'/ip firewall mangle remove [find chain=postrouting dst-address="{ip}" comment~"^RX:"]; '
             + _serverzone_acl_cmd(ip, False)
         )
+    ros_parts.append(_ros_bw_queues_cmd(snapshot_routes, cfg))
     mt_ssh("".join(ros_parts))
     with _dev_routes_lock:
         dev_routes = load_device_routes()
@@ -6584,6 +6712,7 @@ class PanelHandler(BaseHTTPRequestHandler):
                     bool(body.get("auto_config", False)),
                     body.get("auto_profiles"),
                     bool(body.get("bypass_iran", True)),
+                    body.get("bw_limit", "0"),
                 )
                 self._json({"ok": True, "data": res})
             elif path == "/api/mt/device/delete":
