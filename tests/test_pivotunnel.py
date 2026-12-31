@@ -936,6 +936,154 @@ class PivoTunnelTests(unittest.TestCase):
                 srv._ip_domain_map.clear()
                 srv._site_live_buckets.clear()
 
+    def test_blocked_and_direct_site_or_ip_rules_and_xray_order(self):
+        srv = self.srv
+        xa = self.xa
+        orig_ds = srv.DIRECT_SITES_FILE
+        orig_bs = srv.BLOCKED_SITES_FILE
+        orig_xds = xa.DIRECT_SITES_FILE
+        orig_xbs = xa.BLOCKED_SITES_FILE
+        orig_xdr = xa.DEVICE_ROUTES_FILE
+        orig_xp = xa.PROFILES_DIR
+        orig_mt = srv.mt_ssh
+        orig_reapply = srv.reapply_active_xray
+        ssh_cmds = []
+        reapplies = []
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                ds_f = os.path.join(tmpdir, "direct-sites.json")
+                bs_f = os.path.join(tmpdir, "blocked-sites.json")
+                dr_f = os.path.join(tmpdir, "device-routes.json")
+                p_dir = os.path.join(tmpdir, "profiles")
+                os.makedirs(p_dir, exist_ok=True)
+                srv.DIRECT_SITES_FILE = ds_f
+                srv.BLOCKED_SITES_FILE = bs_f
+                xa.DIRECT_SITES_FILE = ds_f
+                xa.BLOCKED_SITES_FILE = bs_f
+                xa.DEVICE_ROUTES_FILE = dr_f
+                xa.PROFILES_DIR = p_dir
+                with open(dr_f, "w", encoding="utf-8") as f:
+                    json.dump({"192.168.10.50": {"mode": "vpn", "profile": "default", "isp": "isp1", "enabled": True, "bypass_iran": False}}, f)
+                srv.mt_ssh = lambda cmd, **kw: ssh_cmds.append(cmd) or ""
+                srv.reapply_active_xray = lambda **kw: reapplies.append(True)
+
+                srv.ensure_direct_sites()
+                res_b = srv.add_blocked_sites("ads.example.com, 160.79.104.10")
+                self.assertEqual(set(res_b["added"]), {"ads.example.com", "160.79.104.10"})
+                self.assertTrue(any('list="PivoBlock" address="160.79.104.10"' in c for c in ssh_cmds))
+                self.assertFalse(any("ads.example.com" in c for c in ssh_cmds))
+
+                # Add a public IP to Direct Sites too
+                res_d = srv.add_direct_sites("151.101.1.1")
+                self.assertIn("151.101.1.1", res_d["added"])
+
+                built = xa.build_gateway_config(SAMPLE_CLIENT_CFG, include_device_routes=True)
+                rules = built["routing"]["rules"]
+                idx_blk_dom = next(i for i, r in enumerate(rules) if r.get("outboundTag") == "block" and "domain:ads.example.com" in r.get("domain", []))
+                idx_blk_ip = next(i for i, r in enumerate(rules) if r.get("outboundTag") == "block" and "160.79.104.10/32" in r.get("ip", []))
+                idx_full_dev = next(i for i, r in enumerate(rules) if "192.168.10.50" in r.get("source", []))
+                idx_dir_ip = next(i for i, r in enumerate(rules) if "151.101.1.1/32" in r.get("ip", []) and str(r.get("outboundTag", "")).startswith("direct"))
+                self.assertLess(idx_blk_dom, idx_full_dev)
+                self.assertLess(idx_blk_ip, idx_full_dev)
+                self.assertLess(idx_full_dev, idx_dir_ip)
+
+                # Adding a blocked IP to Direct removes it from blocked-sites & cleans PivoBlock
+                srv.add_direct_sites("160.79.104.10")
+                st_b = srv.get_blocked_sites_state()
+                self.assertNotIn("160.79.104.10", st_b["ips"])
+                srv.delete_blocked_site("ads.example.com")
+                self.assertEqual(srv.get_blocked_sites_state()["active_count"], 0)
+        finally:
+            srv.DIRECT_SITES_FILE = orig_ds
+            srv.BLOCKED_SITES_FILE = orig_bs
+            xa.DIRECT_SITES_FILE = orig_xds
+            xa.BLOCKED_SITES_FILE = orig_xbs
+            xa.DEVICE_ROUTES_FILE = orig_xdr
+            xa.PROFILES_DIR = orig_xp
+            srv.mt_ssh = orig_mt
+            srv.reapply_active_xray = orig_reapply
+
+    def test_per_device_isp_and_tunnel_breakdown_attribution(self):
+        srv = self.srv
+        orig_db = srv.STATS_DB_FILE
+        orig_dr = srv.DEVICE_ROUTES_FILE
+        orig_am = srv.ACTIVE_MARKER
+        orig_mt = srv.mt_ssh
+        orig_xr = srv._sample_xray_counters
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                srv.STATS_DB_FILE = os.path.join(tmpdir, "stats.db")
+                srv.DEVICE_ROUTES_FILE = os.path.join(tmpdir, "device-routes.json")
+                srv.ACTIVE_MARKER = os.path.join(tmpdir, ".active_profile")
+                with open(srv.ACTIVE_MARKER, "w", encoding="utf-8") as f:
+                    f.write("DefaultTun.json")
+                with open(srv.DEVICE_ROUTES_FILE, "w", encoding="utf-8") as f:
+                    json.dump({"192.168.10.50": {"mode": "vpn", "profile": "GridVPN.json", "isp": "isp1", "enabled": True}}, f)
+                with srv._stats_lock:
+                    srv._prev_mem_counters.clear()
+                    srv._pending_dev_deltas.clear()
+                    srv._pending_prof_deltas.clear()
+                    srv._pending_isp_deltas.clear()
+                    srv._pending_dev_isp_deltas.clear()
+                    srv._pending_dev_prof_deltas.clear()
+                    srv._last_dev_isp_map.clear()
+                    srv._last_dev_prof_map.clear()
+                    srv._live_dev_isp_flat.clear()
+                    srv._live_dev_prof_flat.clear()
+
+                isp_keys = list(srv.ISP_INFO.keys())
+                isp1 = isp_keys[0]
+                isp2 = isp_keys[1] if len(isp_keys) > 1 else isp_keys[0]
+                vpn1 = srv.ISP_INFO[isp1]["vpn_mark"]
+                gw2 = srv.ISP_INFO[isp2]["gw_mark"]
+
+                tick_data = [
+                    "\n".join([
+                        f"TX|192.168.10.50|1000|{vpn1}|false|Macbook M3",
+                        f"TX|192.168.10.51|2000|{gw2}|false|Phone",
+                        "RX|192.168.10.50|5000|RX:Macbook M3",
+                        "RX|192.168.10.51|8000|RX:Phone",
+                    ]),
+                    "\n".join([
+                        f"TX|192.168.10.50|11000|{vpn1}|false|Macbook M3",
+                        f"TX|192.168.10.51|7000|{gw2}|false|Phone",
+                        "RX|192.168.10.50|55000|RX:Macbook M3",
+                        "RX|192.168.10.51|28000|RX:Phone",
+                    ]),
+                ]
+                idx_box = {"i": 0}
+                def fake_mt(_cmd, **_kw):
+                    val = tick_data[idx_box["i"]]
+                    idx_box["i"] += 1
+                    return val
+
+                srv.mt_ssh = fake_mt
+                srv._sample_xray_counters = lambda: []
+                srv._stats_sample_once(ui_active=False)
+                srv._stats_sample_once(ui_active=False)
+
+                summ = srv.get_stats_summary("day")
+                bd = summ["device_breakdown"]
+                self.assertIn("Macbook M3", bd)
+                mb_isp = {x["name"]: x for x in bd["Macbook M3"]["isps"]}
+                mb_prof = {x["name"]: x for x in bd["Macbook M3"]["profiles"]}
+                self.assertEqual(mb_isp[isp1]["tx_bytes"], 10000)
+                self.assertEqual(mb_isp[isp1]["rx_bytes"], 50000)
+                self.assertEqual(mb_prof["GridVPN"]["tx_bytes"], 10000)
+                self.assertEqual(mb_prof["GridVPN"]["rx_bytes"], 50000)
+
+                # Phone is in Direct mode -> has ISP breakdown, ZERO tunnel breakdown
+                ph_isp = {x["name"]: x for x in bd["Phone"]["isps"]}
+                self.assertEqual(ph_isp[isp2]["tx_bytes"], 5000)
+                self.assertEqual(ph_isp[isp2]["rx_bytes"], 20000)
+                self.assertEqual(bd["Phone"]["profiles"], [])
+        finally:
+            srv.STATS_DB_FILE = orig_db
+            srv.DEVICE_ROUTES_FILE = orig_dr
+            srv.ACTIVE_MARKER = orig_am
+            srv.mt_ssh = orig_mt
+            srv._sample_xray_counters = orig_xr
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,6 +41,7 @@ SESSIONS_FILE = os.path.join(DATA_DIR, "sessions.json")
 DEVICE_ROUTES_FILE = os.path.join(DATA_DIR, "device-routes.json")
 AUTO_TEST_FILE = os.path.join(DATA_DIR, "auto-test.json")
 DIRECT_SITES_FILE = os.path.join(DATA_DIR, "direct-sites.json")
+BLOCKED_SITES_FILE = os.path.join(DATA_DIR, "blocked-sites.json")
 ENABLED_ISPS_FILE = os.path.join(DATA_DIR, "enabled-isps.json")
 NETWORK_CONFIG_FILE = os.environ.get("PIVOTUNNEL_NETWORK_CONFIG") or os.path.join(DATA_DIR, "network-config.json")
 ABUSEIPDB_FILE = os.path.join(DATA_DIR, "abuseipdb.json")
@@ -3296,6 +3297,7 @@ def _auto_test_scheduler_loop():
 
 _BOOT_TIME = time.time()
 _sites_lock = threading.Lock()
+_blocked_sites_lock = threading.Lock()
 _SITE_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
 
 DEFAULT_DIRECT_SITES = [
@@ -3539,6 +3541,35 @@ def normalize_site_domain(raw):
     return s
 
 
+def normalize_site_rule_target(raw):
+    """Normalize a domain or public IPv4/CIDR target; returns (normalized_str, 'domain'|'ip') or (None, None)."""
+    s = (raw or "").strip()
+    if not s:
+        return None, None
+    if "://" in s:
+        s = s.split("://", 1)[1]
+    if "@" in s:
+        s = s.rsplit("@", 1)[1]
+    s = s.split("?", 1)[0].split("#", 1)[0].strip()
+    if not re.match(r"^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$", s):
+        s = s.split("/", 1)[0]
+    if ":" in s and not s.startswith("["):
+        s = s.split(":", 1)[0]
+    if re.match(r"^\d{1,3}(\.\d{1,3}){3}(?:/\d{1,2})?$", s):
+        try:
+            net = ipaddress.IPv4Network(s, strict=False)
+        except Exception:
+            return None, None
+        if net.is_private or net.is_loopback or net.is_link_local or net.is_multicast or net.is_unspecified or not net.is_global:
+            return None, None
+        val = str(net.network_address) if net.prefixlen == 32 else str(net)
+        return val, "ip"
+    dom = normalize_site_domain(raw)
+    if dom:
+        return dom, "domain"
+    return None, None
+
+
 def _build_default_direct_sites():
     items = []
     seen = set()
@@ -3637,7 +3668,7 @@ def add_direct_sites(raw_text, category="سفارشی", note=""):
                 data = json.load(f)
         existing = {x.get("domain"): x for x in data.get("domains", []) if isinstance(x, dict)}
         for tok in tokens:
-            dom = normalize_site_domain(tok)
+            dom, _kind = normalize_site_rule_target(tok)
             if not dom:
                 skipped.append(tok)
                 continue
@@ -3654,16 +3685,17 @@ def add_direct_sites(raw_text, category="سفارشی", note=""):
                 existing[dom] = entry
                 added.append(dom)
         if not added:
-            raise ValueError("هیچ دامنه معتبری در ورودی پیدا نشد (مثال: snapp.ir یا linkedin.com)")
+            raise ValueError("هیچ دامنه یا IP معتبری در ورودی پیدا نشد (مثال: snapp.ir یا 160.79.104.10)")
         save_direct_sites(data)
+    _remove_from_blocked_silent(added)
     reapply_active_xray()
     return {"added": added, "skipped": skipped, "state": format_direct_sites_state(data)}
 
 
 def toggle_direct_site(domain, enabled):
-    dom = normalize_site_domain(domain)
+    dom, _ = normalize_site_rule_target(domain)
     if not dom:
-        raise ValueError("دامنه نامعتبر است")
+        raise ValueError("دامنه یا IP نامعتبر است")
     with _sites_lock:
         with open(DIRECT_SITES_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -3681,9 +3713,9 @@ def toggle_direct_site(domain, enabled):
 
 
 def delete_direct_site(domain):
-    dom = normalize_site_domain(domain)
+    dom, _ = normalize_site_rule_target(domain)
     if not dom:
-        raise ValueError("دامنه نامعتبر است")
+        raise ValueError("دامنه یا IP نامعتبر است")
     with _sites_lock:
         with open(DIRECT_SITES_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -3694,6 +3726,169 @@ def delete_direct_site(domain):
         save_direct_sites(data)
     reapply_active_xray()
     return format_direct_sites_state(data)
+
+
+def load_blocked_sites():
+    if not os.path.isfile(BLOCKED_SITES_FILE):
+        return {"items": []}
+    try:
+        with open(BLOCKED_SITES_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict) and isinstance(d.get("items"), list):
+            return d
+    except Exception:
+        pass
+    return {"items": []}
+
+
+def save_blocked_sites(data):
+    d_dir = os.path.dirname(BLOCKED_SITES_FILE)
+    os.makedirs(d_dir, exist_ok=True)
+    fd, tmp_p = tempfile.mkstemp(prefix=".blocked_sites_", suffix=".json", dir=d_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        os.chmod(tmp_p, 0o640)
+        os.replace(tmp_p, BLOCKED_SITES_FILE)
+    finally:
+        if os.path.exists(tmp_p):
+            os.remove(tmp_p)
+
+
+def get_blocked_sites_state():
+    with _blocked_sites_lock:
+        data = load_blocked_sites()
+    items = [x for x in data.get("items", []) if isinstance(x, dict)]
+    active = [x for x in items if x.get("enabled", True)]
+    return {
+        "items": items,
+        "active_count": len(active),
+        "domains": [x.get("target") for x in active if x.get("kind") == "domain"],
+        "ips": [x.get("target") for x in active if x.get("kind") == "ip"],
+    }
+
+
+def _mt_sync_blocked_ips(items):
+    """Sync explicitly blocked IPs into MikroTik PivoBlock address-list & top forward drop rule (O(1) hash lookup)."""
+    if os.environ.get("PIVOTUNNEL_SKIP_MT_SYNC"):
+        return
+    ip_targets = []
+    for it in items or []:
+        if isinstance(it, dict) and it.get("enabled", True) and it.get("kind") == "ip" and it.get("target"):
+            ip_targets.append(str(it["target"]).strip())
+    if not ip_targets:
+        ros = (
+            '/ip firewall filter remove [find comment~"^PivoBlock:"]; '
+            '/ip firewall address-list remove [find list="PivoBlock"]; '
+        )
+        mt_ssh(ros, timeout=10)
+        return
+    cmds = [
+        '/ip firewall address-list remove [find list="PivoBlock"]; ',
+        ':local pf [/ip firewall filter find comment~"^PivoBlock:"]; ',
+    ]
+    for tgt in ip_targets:
+        cmds.append(f'/ip firewall address-list add list="PivoBlock" address="{tgt}" comment="PivoBlock:{tgt}"; ')
+    cmds.append(
+        ':if ([:len $pf] = 0) do={ '
+        ':local f0 [/ip firewall filter find]; '
+        ':if ([:len $f0] > 0) do={ '
+        '/ip firewall filter add chain=forward dst-address-list="PivoBlock" action=drop place-before=($f0->0) comment="PivoBlock:Drop Dst"; '
+        '/ip firewall filter add chain=forward src-address-list="PivoBlock" action=drop place-before=($f0->0) comment="PivoBlock:Drop Src"; '
+        '} else={ '
+        '/ip firewall filter add chain=forward dst-address-list="PivoBlock" action=drop comment="PivoBlock:Drop Dst"; '
+        '/ip firewall filter add chain=forward src-address-list="PivoBlock" action=drop comment="PivoBlock:Drop Src"; '
+        '}; }; '
+    )
+    mt_ssh("".join(cmds), timeout=10)
+
+
+def _remove_from_blocked_silent(targets):
+    tset = {str(x).strip().lower() for x in (targets or []) if x}
+    if not tset or not os.path.isfile(BLOCKED_SITES_FILE):
+        return
+    removed = False
+    with _blocked_sites_lock:
+        data = load_blocked_sites()
+        before = len(data.get("items", []))
+        data["items"] = [x for x in data.get("items", []) if (x.get("target") or "").lower() not in tset]
+        if len(data["items"]) != before:
+            save_blocked_sites(data)
+            removed = True
+        items_copy = list(data["items"])
+    if removed:
+        try:
+            _mt_sync_blocked_ips(items_copy)
+        except Exception:
+            pass
+
+
+def _remove_from_direct_silent(targets):
+    tset = {str(x).strip().lower() for x in (targets or []) if x}
+    if not tset or not os.path.isfile(DIRECT_SITES_FILE):
+        return
+    with _sites_lock:
+        try:
+            with open(DIRECT_SITES_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            before = len(data.get("domains", []))
+            data["domains"] = [x for x in data.get("domains", []) if (x.get("domain") or "").lower() not in tset]
+            if len(data["domains"]) != before:
+                save_direct_sites(data)
+        except Exception:
+            pass
+
+
+def add_blocked_sites(raw_text, note=""):
+    tokens = [t for t in re.split(r"[\s,;،]+", (raw_text or "").strip()) if t]
+    if not tokens:
+        raise ValueError("حداقل یک دامنه یا IP برای بلاک کردن وارد کنید")
+    nt = (note or "").strip()[:80]
+    added = []
+    skipped = []
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    with _blocked_sites_lock:
+        data = load_blocked_sites()
+        existing = {x.get("target"): x for x in data.get("items", []) if isinstance(x, dict)}
+        for tok in tokens:
+            tgt, kind = normalize_site_rule_target(tok)
+            if not tgt:
+                skipped.append(tok)
+                continue
+            if tgt in existing:
+                existing[tgt]["enabled"] = True
+                if nt:
+                    existing[tgt]["note"] = nt
+            else:
+                entry = {"target": tgt, "kind": kind, "note": nt, "enabled": True, "added_at": now_str}
+                data["items"].insert(0, entry)
+                existing[tgt] = entry
+            added.append(tgt)
+        if not added:
+            raise ValueError("هیچ دامنه یا IP معتبری در ورودی پیدا نشد")
+        save_blocked_sites(data)
+        items_copy = list(data["items"])
+    _remove_from_direct_silent(added)
+    _mt_sync_blocked_ips(items_copy)
+    reapply_active_xray()
+    return {"added": added, "skipped": skipped, "state": get_blocked_sites_state()}
+
+
+def delete_blocked_site(target):
+    tgt, _ = normalize_site_rule_target(target)
+    if not tgt:
+        raise ValueError("دامنه یا IP نامعتبر است")
+    with _blocked_sites_lock:
+        data = load_blocked_sites()
+        before = len(data.get("items", []))
+        data["items"] = [x for x in data.get("items", []) if x.get("target") != tgt]
+        if len(data["items"]) == before:
+            raise FileNotFoundError("آیتم در لیست بلاک پیدا نشد")
+        save_blocked_sites(data)
+        items_copy = list(data["items"])
+    _mt_sync_blocked_ips(items_copy)
+    reapply_active_xray()
+    return get_blocked_sites_state()
 
 
 def reset_default_direct_sites(mode="merge"):
@@ -4919,6 +5114,8 @@ _prev_mem_counters = {}  # key -> (last_val, ts)
 _pending_dev_deltas = {}  # (hour_ts, dev_name) -> [tx, rx]
 _pending_prof_deltas = {}  # (hour_ts, prof_name) -> [tx, rx]
 _pending_isp_deltas = {}  # (hour_ts, isp_name) -> [tx, rx]
+_pending_dev_isp_deltas = {}  # (hour_ts, (dev_name, isp_name)) -> [tx, rx]
+_pending_dev_prof_deltas = {}  # (hour_ts, (dev_name, prof_name)) -> [tx, rx]
 _pending_test_deltas = {}  # (hour_ts, isp_name, tunnel_name, test_kind) -> [tx, rx, count]
 _pending_site_hourly = {}  # (hour_ts, dev_name, site_host, remote_ip) -> [tx, rx, flows]
 _pending_site_minute = {}  # (min_ts, dev_name, site_host, remote_ip) -> [tx, rx, flows]
@@ -4934,11 +5131,15 @@ _rdns_inflight = set()
 _rdns_rate_state = {"win_start": 0.0, "count": 0}
 _rdns_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
 _site_live_buckets = {}  # (dev_name, site_host) -> {sec: [tx, rx]}
+_live_dev_isp_flat = {}   # (dev_name, isp_name) -> rates
+_live_dev_prof_flat = {}  # (dev_name, prof_name) -> rates
 _netflow_runtime = {"active": False, "packets": 0, "records": 0, "last_rx_at": 0.0, "sniffer_active": False, "tzsp_active": False, "tzsp_packets": 0}
 _live_stats = {
     "devices": {},   # dev_name -> {"tx_bps": f, "rx_bps": f, "total_bps": f}
     "profiles": {},  # prof_name -> {"tx_bps": f, "rx_bps": f, "total_bps": f}
     "isps": {},      # isp_name -> {"tx_bps": f, "rx_bps": f, "total_bps": f}
+    "device_isps": {},      # dev_name -> {isp_name: rates}
+    "device_profiles": {},  # dev_name -> {prof_name: rates}
     "total_bps": 0.0,
     "sampled_at": 0.0,
 }
@@ -5014,6 +5215,22 @@ def _ensure_stats_schema(conn):
         );
         CREATE INDEX IF NOT EXISTS idx_site_usage_min_dev
             ON site_usage_minute(dev_name, min_ts);
+        CREATE TABLE IF NOT EXISTS dev_isp_hourly (
+            hour_ts INTEGER NOT NULL,
+            dev_name TEXT NOT NULL,
+            isp_name TEXT NOT NULL,
+            tx_bytes INTEGER NOT NULL DEFAULT 0,
+            rx_bytes INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (hour_ts, dev_name, isp_name)
+        );
+        CREATE TABLE IF NOT EXISTS dev_profile_hourly (
+            hour_ts INTEGER NOT NULL,
+            dev_name TEXT NOT NULL,
+            profile_name TEXT NOT NULL,
+            tx_bytes INTEGER NOT NULL DEFAULT 0,
+            rx_bytes INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (hour_ts, dev_name, profile_name)
+        );
         """
     )
 
@@ -5148,7 +5365,7 @@ def _record_isp_probe_traffic(isp_name, rx_bytes, tx_bytes=0, tunnel_name="", te
 
 def _stats_flush_pending_locked():
     global _last_db_flush, _last_site_prune
-    if not _pending_dev_deltas and not _pending_prof_deltas and not _pending_isp_deltas and not _pending_test_deltas and not _pending_site_hourly and not _pending_site_minute and not _pending_counter_vals:
+    if not _pending_dev_deltas and not _pending_prof_deltas and not _pending_isp_deltas and not _pending_dev_isp_deltas and not _pending_dev_prof_deltas and not _pending_test_deltas and not _pending_site_hourly and not _pending_site_minute and not _pending_counter_vals:
         return
     test_dirty = bool(_pending_test_deltas)
     now_s = time.time()
@@ -5177,6 +5394,20 @@ def _stats_flush_pending_locked():
                     [(hts, nm, tx, rx) for (hts, nm), (tx, rx) in _pending_isp_deltas.items()],
                 )
                 _pending_isp_deltas.clear()
+            if _pending_dev_isp_deltas:
+                conn.executemany(
+                    "INSERT INTO dev_isp_hourly(hour_ts, dev_name, isp_name, tx_bytes, rx_bytes) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(hour_ts, dev_name, isp_name) DO UPDATE SET tx_bytes = tx_bytes + excluded.tx_bytes, rx_bytes = rx_bytes + excluded.rx_bytes",
+                    [(hts, pair[0], pair[1], tx, rx) for (hts, pair), (tx, rx) in _pending_dev_isp_deltas.items()],
+                )
+                _pending_dev_isp_deltas.clear()
+            if _pending_dev_prof_deltas:
+                conn.executemany(
+                    "INSERT INTO dev_profile_hourly(hour_ts, dev_name, profile_name, tx_bytes, rx_bytes) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(hour_ts, dev_name, profile_name) DO UPDATE SET tx_bytes = tx_bytes + excluded.tx_bytes, rx_bytes = rx_bytes + excluded.rx_bytes",
+                    [(hts, pair[0], pair[1], tx, rx) for (hts, pair), (tx, rx) in _pending_dev_prof_deltas.items()],
+                )
+                _pending_dev_prof_deltas.clear()
             if _pending_test_deltas:
                 conn.executemany(
                     "INSERT INTO test_usage_hourly(hour_ts, isp_name, tunnel_name, test_kind, tx_bytes, rx_bytes, test_count) VALUES (?, ?, ?, ?, ?, ?, ?) "
@@ -5363,6 +5594,15 @@ def mt_ensure_rx_counters():
 
 
 _last_dev_isp_map = {}
+_last_dev_prof_map = {}
+
+
+def _pack_nested_rates(flat_rates):
+    out = {}
+    for pair, rt in (flat_rates or {}).items():
+        if isinstance(pair, tuple) and len(pair) == 2:
+            out.setdefault(pair[0], {})[pair[1]] = rt
+    return out
 
 
 def _sample_mikrotik_counters():
@@ -5377,9 +5617,16 @@ def _sample_mikrotik_counters():
         '} } }'
     )
     raw = mt_ssh(ros, timeout=8)
+    with _dev_routes_lock:
+        dev_routes = load_device_routes()
+    act_prof = get_active_profile()
+    act_base = act_prof[:-5] if act_prof.endswith(".json") else (act_prof or "default")
     dev_samples = []
     isp_samples = []
+    dev_isp_samples = []
+    dev_prof_samples = []
     active_dev_isps = {}
+    active_dev_profs = {}
     rx_rows = []
     for ln in raw.splitlines():
         s = ln.strip()
@@ -5399,15 +5646,29 @@ def _sample_mikrotik_counters():
             dev_samples.append((f"mt:tx:{addr}", "tx", name, bval))
             mode_isp = MARK_TO_MODE_ISP.get(mark)
             if mode_isp and dis_flag != "true":
+                mode_val, raw_isp = mode_isp
                 default_isp_k = next(iter(ISP_INFO.keys()), "auto")
-                isp_k = default_isp_k if mode_isp[1] == "auto" else mode_isp[1]
+                isp_k = default_isp_k if raw_isp == "auto" else raw_isp
                 if isp_k in ISP_INFO:
                     if _last_dev_isp_map.get(addr) != isp_k:
                         _prev_mem_counters.pop(f"isp:devtx:{addr}:{isp_k}", None)
                         _prev_mem_counters.pop(f"isp:devrx:{addr}:{isp_k}", None)
+                        _prev_mem_counters.pop(f"disptx:{addr}:{isp_k}", None)
+                        _prev_mem_counters.pop(f"disprx:{addr}:{isp_k}", None)
                         _last_dev_isp_map[addr] = isp_k
                     active_dev_isps[addr] = isp_k
                     isp_samples.append((f"isp:devtx:{addr}:{isp_k}", "tx", isp_k, bval))
+                    dev_isp_samples.append((f"disptx:{addr}:{isp_k}", "tx", (name, isp_k), bval))
+                if mode_val == "vpn":
+                    dr = dev_routes.get(addr, {})
+                    raw_prof = (dr.get("profile") or "default").strip() if isinstance(dr, dict) else "default"
+                    prof_k = act_base if raw_prof == "default" else (raw_prof[:-5] if raw_prof.endswith(".json") else raw_prof)
+                    if _last_dev_prof_map.get(addr) != prof_k:
+                        _prev_mem_counters.pop(f"dproftx:{addr}:{prof_k}", None)
+                        _prev_mem_counters.pop(f"dprofrx:{addr}:{prof_k}", None)
+                        _last_dev_prof_map[addr] = prof_k
+                    active_dev_profs[addr] = prof_k
+                    dev_prof_samples.append((f"dproftx:{addr}:{prof_k}", "tx", (name, prof_k), bval))
         elif s.startswith("RX|"):
             parts = s.split("|", 3)
             if len(parts) != 4:
@@ -5422,12 +5683,16 @@ def _sample_mikrotik_counters():
             name = cmt[3:].strip() if cmt.startswith("RX:") else (cmt or addr)
             _dev_ip_name_map[addr] = name
             dev_samples.append((f"mt:rx:{addr}", "rx", name, bval))
-            rx_rows.append((addr, bval))
-    for addr, bval in rx_rows:
+            rx_rows.append((addr, name, bval))
+    for addr, name, bval in rx_rows:
         isp_k = active_dev_isps.get(addr)
         if isp_k:
             isp_samples.append((f"isp:devrx:{addr}:{isp_k}", "rx", isp_k, bval))
-    return dev_samples, isp_samples
+            dev_isp_samples.append((f"disprx:{addr}:{isp_k}", "rx", (name, isp_k), bval))
+        prof_k = active_dev_profs.get(addr)
+        if prof_k:
+            dev_prof_samples.append((f"dprofrx:{addr}:{prof_k}", "rx", (name, prof_k), bval))
+    return dev_samples, isp_samples, dev_isp_samples, dev_prof_samples
 
 
 def _sample_xray_counters():
@@ -5537,15 +5802,18 @@ def _update_counter_deltas(samples, target_pending, prev_rates, now, hour_ts):
 
 
 def _stats_sample_once(ui_active=False):
+    global _live_dev_isp_flat, _live_dev_prof_flat
     now = time.time()
     now_dt = datetime.fromtimestamp(now)
     hour_ts = int(now_dt.replace(minute=0, second=0, microsecond=0).timestamp())
 
     mt_samples = []
     isp_samples = []
+    dev_isp_samples = []
+    dev_prof_samples = []
     xr_samples = []
     try:
-        mt_samples, isp_samples = _sample_mikrotik_counters()
+        mt_samples, isp_samples, dev_isp_samples, dev_prof_samples = _sample_mikrotik_counters()
     except Exception:
         pass
     try:
@@ -5557,6 +5825,12 @@ def _stats_sample_once(ui_active=False):
         dev_rates = _update_counter_deltas(mt_samples, _pending_dev_deltas, _live_stats["devices"], now, hour_ts) if mt_samples else dict(_live_stats["devices"])
         prof_rates = _update_counter_deltas(xr_samples, _pending_prof_deltas, _live_stats["profiles"], now, hour_ts) if xr_samples else dict(_live_stats["profiles"])
         isp_rates = _update_counter_deltas(isp_samples, _pending_isp_deltas, _live_stats["isps"], now, hour_ts) if isp_samples else dict(_live_stats["isps"])
+        if dev_isp_samples:
+            _live_dev_isp_flat = _update_counter_deltas(dev_isp_samples, _pending_dev_isp_deltas, _live_dev_isp_flat, now, hour_ts)
+            _live_stats["device_isps"] = _pack_nested_rates(_live_dev_isp_flat)
+        if dev_prof_samples:
+            _live_dev_prof_flat = _update_counter_deltas(dev_prof_samples, _pending_dev_prof_deltas, _live_dev_prof_flat, now, hour_ts)
+            _live_stats["device_profiles"] = _pack_nested_rates(_live_dev_prof_flat)
         _live_stats["devices"] = dev_rates
         _live_stats["profiles"] = prof_rates
         _live_stats["isps"] = isp_rates
@@ -5602,6 +5876,8 @@ def get_stats_live():
             "devices": dict(_live_stats["devices"]),
             "profiles": dict(_live_stats["profiles"]),
             "isps": dict(_live_stats["isps"]),
+            "device_isps": {k: dict(v) for k, v in _live_stats["device_isps"].items()},
+            "device_profiles": {k: dict(v) for k, v in _live_stats["device_profiles"].items()},
             "total_bps": _live_stats["total_bps"],
             "sampled_at": _live_stats["sampled_at"],
         }
@@ -5621,6 +5897,8 @@ def get_stats_summary(period="day"):
             "devices": dict(_live_stats["devices"]),
             "profiles": dict(_live_stats["profiles"]),
             "isps": dict(_live_stats["isps"]),
+            "device_isps": {k: dict(v) for k, v in _live_stats["device_isps"].items()},
+            "device_profiles": {k: dict(v) for k, v in _live_stats["device_profiles"].items()},
             "total_bps": _live_stats["total_bps"],
         }
 
@@ -5647,6 +5925,14 @@ def get_stats_summary(period="day"):
             ).fetchall()
             isp_rows = conn.execute(
                 "SELECT isp_name, SUM(tx_bytes), SUM(rx_bytes) FROM isp_hourly WHERE hour_ts >= ? GROUP BY isp_name",
+                (since_ts,),
+            ).fetchall()
+            dev_isp_rows = conn.execute(
+                "SELECT dev_name, isp_name, SUM(tx_bytes), SUM(rx_bytes) FROM dev_isp_hourly WHERE hour_ts >= ? GROUP BY dev_name, isp_name",
+                (since_ts,),
+            ).fetchall()
+            dev_prof_rows = conn.execute(
+                "SELECT dev_name, profile_name, SUM(tx_bytes), SUM(rx_bytes) FROM dev_profile_hourly WHERE hour_ts >= ? GROUP BY dev_name, profile_name",
                 (since_ts,),
             ).fetchall()
             period_totals = {}
@@ -5757,6 +6043,49 @@ def get_stats_summary(period="day"):
         })
     isps_out.sort(key=lambda x: (-x["total_bytes"], -x["total_bps"], x["name"]))
 
+    # Per-device breakdown by ISP and by VPN tunnel
+    dev_isp_map = {}
+    for dn, ik, tx, rx in dev_isp_rows:
+        dev_isp_map.setdefault(dn, {})[ik] = (int(tx), int(rx))
+    dev_prof_map = {}
+    for dn, pn, tx, rx in dev_prof_rows:
+        dev_prof_map.setdefault(dn, {})[pn] = (int(tx), int(rx))
+    all_bd_devs = set(known_devs) | set(dev_isp_map.keys()) | set(dev_prof_map.keys()) | set(live_snap["device_isps"].keys()) | set(live_snap["device_profiles"].keys())
+    device_breakdown = {}
+    for dn in all_bd_devs:
+        d_isps = []
+        im = dev_isp_map.get(dn, {})
+        ilive = live_snap["device_isps"].get(dn, {})
+        for ik in (set(im.keys()) | set(ilive.keys())):
+            tx, rx = im.get(ik, (0, 0))
+            rt = ilive.get(ik, {"tx_bps": 0.0, "rx_bps": 0.0, "total_bps": 0.0})
+            info = ISP_INFO.get(ik, {})
+            d_isps.append({
+                "name": ik,
+                "label": info.get("label", ik),
+                "tx_bytes": tx,
+                "rx_bytes": rx,
+                "total_bytes": tx + rx,
+                **rt,
+            })
+        d_isps.sort(key=lambda x: (-x["total_bytes"], -x["total_bps"], x["name"]))
+
+        d_profs = []
+        pm = dev_prof_map.get(dn, {})
+        plive = live_snap["device_profiles"].get(dn, {})
+        for pn in (set(pm.keys()) | set(plive.keys())):
+            tx, rx = pm.get(pn, (0, 0))
+            rt = plive.get(pn, {"tx_bps": 0.0, "rx_bps": 0.0, "total_bps": 0.0})
+            d_profs.append({
+                "name": pn,
+                "tx_bytes": tx,
+                "rx_bytes": rx,
+                "total_bytes": tx + rx,
+                **rt,
+            })
+        d_profs.sort(key=lambda x: (-x["total_bytes"], -x["total_bps"], x["name"].lower()))
+        device_breakdown[dn] = {"isps": d_isps, "profiles": d_profs}
+
     return {
         "period": period,
         "total_dev_bytes": sum(x["total_bytes"] for x in devices_out),
@@ -5767,6 +6096,7 @@ def get_stats_summary(period="day"):
         "devices": devices_out,
         "profiles": profiles_out,
         "isps": isps_out,
+        "device_breakdown": device_breakdown,
         "timeline": timeline,
     }
 
@@ -6791,6 +7121,15 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
     grand_total = grand_tx + grand_rx
 
     rows_out = []
+    ds_state = ensure_direct_sites()
+    direct_set = {
+        str(x.get("domain") or "").strip().lower()
+        for x in (ds_state.get("domains") or [])
+        if isinstance(x, dict) and x.get("enabled", True) and x.get("domain")
+    }
+    blk_state = get_blocked_sites_state()
+    blocked_set = {str(x.get("target") or "").strip().lower() for x in (blk_state.get("items") or []) if x.get("enabled", True)}
+
     for sh, v in agg.items():
         ips_sorted = sorted(v["ips"])
         rdns_hint = ""
@@ -6806,6 +7145,8 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
         lr = live_map.get(sh, [0.0, 0.0])
         l_tx = round(lr[0], 1)
         l_rx = round(lr[1], 1)
+        sh_low = sh.lower()
+        rule_st = "blocked" if sh_low in blocked_set else ("direct" if sh_low in direct_set else "")
         rows_out.append({
             "site": sh,
             "rdns": rdns_hint,
@@ -6820,6 +7161,7 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
             "tx_bps": l_tx,
             "rx_bps": l_rx,
             "total_bps": round(l_tx + l_rx, 1),
+            "rule_status": rule_st,
         })
 
     skey = (sort_by or "total_bytes").strip().lower()
@@ -6852,6 +7194,7 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
         "total_bytes": grand_total,
         "site_count": len(rows_out),
         "collector": rt_snap,
+        "blocked_items": blk_state.get("items", []),
         "sites": rows_out[:lim],
     }
 
@@ -7662,6 +8005,8 @@ class PanelHandler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "data": get_auto_test_status()})
             elif path == "/api/direct-sites":
                 self._json({"ok": True, "data": format_direct_sites_state(ensure_direct_sites())})
+            elif path == "/api/blocked-sites":
+                self._json({"ok": True, "data": get_blocked_sites_state()})
             elif path == "/api/settings/isps":
                 self._json({"ok": True, "data": get_enabled_isps_state()})
             elif path == "/api/settings/network":
@@ -7925,6 +8270,12 @@ class PanelHandler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "data": res})
             elif path == "/api/direct-sites/reset-defaults":
                 res = reset_default_direct_sites(body.get("mode", "merge"))
+                self._json({"ok": True, "data": res})
+            elif path == "/api/blocked-sites/add":
+                res = add_blocked_sites(body.get("target") or body.get("domains_text", ""), body.get("note", ""))
+                self._json({"ok": True, "data": res})
+            elif path == "/api/blocked-sites/delete":
+                res = delete_blocked_site(body.get("target", ""))
                 self._json({"ok": True, "data": res})
             elif path == "/api/settings/isps":
                 res = set_enabled_isps(body.get("enabled_isps", []))

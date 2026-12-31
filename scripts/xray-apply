@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Convert a client Xray JSON config into a multi-ISP + per-device + direct-site TPROXY+SOCKS+DNS gateway config."""
 import copy
+import ipaddress
 import json
 import os
 import re
@@ -17,6 +18,7 @@ PROFILES_DIR = "/usr/local/etc/xray/profiles"
 DATA_DIR = os.environ.get("PIVOTUNNEL_DATA_DIR", "/opt/xray-panel/data")
 DEVICE_ROUTES_FILE = os.path.join(DATA_DIR, "device-routes.json")
 DIRECT_SITES_FILE = os.path.join(DATA_DIR, "direct-sites.json")
+BLOCKED_SITES_FILE = os.path.join(DATA_DIR, "blocked-sites.json")
 NETWORK_CONFIG_FILE = os.environ.get("PIVOTUNNEL_NETWORK_CONFIG") or os.path.join(DATA_DIR, "network-config.json")
 LAN_DNS_IP = "192.168.10.10"
 TPROXY_PORT = 12345
@@ -233,6 +235,69 @@ def _load_device_routes():
         return {}
 
 
+def _load_direct_ips():
+    if not os.path.isfile(DIRECT_SITES_FILE):
+        return []
+    try:
+        with open(DIRECT_SITES_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or not data.get("enabled", True):
+            return []
+        ips = []
+        seen = set()
+        for item in data.get("domains", []):
+            if not isinstance(item, dict) or not item.get("enabled", True):
+                continue
+            dom = (item.get("domain") or "").strip().lower()
+            try:
+                net = ipaddress.IPv4Network(dom, strict=False)
+                cidr = str(net)
+                if cidr not in seen:
+                    seen.add(cidr)
+                    ips.append(cidr)
+            except Exception:
+                pass
+        return ips
+    except Exception:
+        return []
+
+
+def _load_blocked_config():
+    if not os.path.isfile(BLOCKED_SITES_FILE):
+        return ([], [])
+    try:
+        with open(BLOCKED_SITES_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        items = data.get("items", []) if isinstance(data, dict) else []
+        doms = []
+        ips = []
+        seen_d = set()
+        seen_i = set()
+        for item in items:
+            if not isinstance(item, dict) or not item.get("enabled", True):
+                continue
+            tgt = (item.get("target") or "").strip().lower()
+            if not tgt:
+                continue
+            try:
+                net = ipaddress.IPv4Network(tgt, strict=False)
+                cidr = str(net)
+                if cidr not in seen_i:
+                    seen_i.add(cidr)
+                    ips.append(cidr)
+                continue
+            except Exception:
+                pass
+            if _HOST_RE.match(tgt):
+                pat = f"domain:{tgt}"
+                if pat not in seen_d:
+                    seen_d.add(pat)
+                    doms.append(pat)
+        return (doms, ips)
+    except Exception:
+        return ([], [])
+
+
 def _load_direct_config():
     if not os.path.isfile(DIRECT_SITES_FILE):
         return (True, True, ["regexp:.*\\.ir$", "geosite:category-ir"])
@@ -299,6 +364,22 @@ def build_gateway_config(client_cfg, include_device_routes=True):
         "outboundTag": "proxy",
     })
 
+    # Blocked domains & IPs take highest precedence after local LAN/API protection
+    if include_device_routes:
+        blk_domains, blk_ips = _load_blocked_config()
+        if blk_domains:
+            routing_rules.append({
+                "type": "field",
+                "domain": blk_domains,
+                "outboundTag": "block",
+            })
+        if blk_ips:
+            routing_rules.append({
+                "type": "field",
+                "ip": blk_ips,
+                "outboundTag": "block",
+            })
+
     # Collect per-device routes first so full-tunnel (bypass_iran=False) overrides
     # can be placed BEFORE global direct/Iran bypass rules while split-tunnel
     # (bypass_iran=True) overrides remain AFTER them.
@@ -354,6 +435,7 @@ def build_gateway_config(client_cfg, include_device_routes=True):
 
     # Direct bypass domain & GeoIP:IR rules MUST run BEFORE split-tunnel & default proxy rules
     direct_enabled, bypass_ir, direct_patterns = _load_direct_config() if include_device_routes else (False, False, [])
+    direct_ips = _load_direct_ips() if (include_device_routes and direct_enabled) else []
     if direct_enabled and direct_patterns:
         for isp_name, _, _ in isp_bindings:
             routing_rules.append({
@@ -367,17 +449,18 @@ def build_gateway_config(client_cfg, include_device_routes=True):
             "domain": direct_patterns,
             "outboundTag": "direct",
         })
-    if direct_enabled and bypass_ir:
+    if direct_enabled and (bypass_ir or direct_ips):
+        all_direct_ips = (["geoip:ir"] if bypass_ir else []) + direct_ips
         for isp_name, _, _ in isp_bindings:
             routing_rules.append({
                 "type": "field",
                 "inboundTag": [f"tproxy-{isp_name}"],
-                "ip": ["geoip:ir"],
+                "ip": all_direct_ips,
                 "outboundTag": f"direct-{isp_name}",
             })
         routing_rules.append({
             "type": "field",
-            "ip": ["geoip:ir"],
+            "ip": all_direct_ips,
             "outboundTag": "direct",
         })
 

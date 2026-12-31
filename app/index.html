@@ -1488,6 +1488,29 @@
         </div>
       </div>
 
+      <div id="statsDevDetailCard" class="card hidden">
+        <div class="card-head wrap-row">
+          <div class="row wrap-row gap8">
+            <h2 class="card-title">
+              <span data-fa="جزئیات مصرف دستگاه:">Device Breakdown:</span>
+              <span id="statsDevDetailName" class="ltr" style="color:#38bdf8">-</span>
+            </h2>
+            <span id="statsDevDetailPeriod" class="badge b-info"></span>
+          </div>
+          <button id="btnClearDevDetail" type="button" class="btn-sm btn-ghost" data-fa="نمایش همه دستگاه‌ها">Show All Devices</button>
+        </div>
+        <div class="grid2">
+          <div class="stat-box" style="padding:12px">
+            <div class="fs12 fw700 mb8" data-fa="مصرف و پهنای باند این دستگاه روی هر ISP">Device Traffic &amp; Rate by ISP</div>
+            <div id="statsDevIspList" class="stack gap8"></div>
+          </div>
+          <div class="stat-box" style="padding:12px">
+            <div class="fs12 fw700 mb8" data-fa="مصرف و پهنای باند این دستگاه روی هر تونل VPN">Device Traffic &amp; Rate by VPN Tunnel</div>
+            <div id="statsDevProfList" class="stack gap8"></div>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-head">
           <h2 class="card-title" data-fa="مصرف و سرعت به تفکیک تونل VPN">Usage & Live Rate by VPN Tunnel</h2>
@@ -1564,6 +1587,14 @@
           <span class="stat-label m0" data-fa="می‌توانید فقط «تعداد ساعت اخیر» یا بازه «از … تا …» را مشخص کنید.">Specify Last N Hours OR an exact From/To window (minute granularity up to 48h, hourly up to 90d).</span>
           <button id="btnApplySiteCustom" type="button" class="btn-primary btn-sm" data-fa="اعمال بازه">Apply Range</button>
         </div>
+      </div>
+
+      <div id="blockedSitesBar" class="hidden mb10" style="padding:8px 10px;border:1px solid rgba(239,68,68,0.28);background:rgba(239,68,68,0.06);border-radius:var(--radius-sm)">
+        <div class="row between wrap-row mb6">
+          <span class="fs12 fw700" style="color:#fca5a5" data-fa="دامنه‌ها و IPهای بلاک‌شده">Blocked Sites &amp; IPs</span>
+          <span id="blockedSitesCnt" class="badge b-err num">0</span>
+        </div>
+        <div id="blockedSitesChips" class="row wrap-row gap6"></div>
       </div>
 
       <div id="statsSitesList">
@@ -2442,6 +2473,7 @@ function setUiLang(lang) {
   }
   if (statsCache && typeof renderStatsTab === 'function') renderStatsTab(statsCache);
   if (siteStatsCache && typeof renderDeviceSites === 'function') renderDeviceSites(siteStatsCache);
+  if (siteStatsCache && typeof renderDeviceSites === 'function') renderDeviceSites(siteStatsCache);
   if (directSitesState && typeof renderDirectSites === 'function') renderDirectSites(directSitesState);
   if (netSettingsStateCache && typeof renderNetworkSettingsForm === 'function') renderNetworkSettingsForm(netSettingsStateCache);
   if (!document.getElementById('appView').classList.contains('hidden')) {
@@ -2889,6 +2921,14 @@ function applyLiveRatesToDom() {
   document.querySelectorAll('[data-isp-gauge]').forEach(el => {
     const nm = el.getAttribute('data-isp-gauge');
     updateSpeedGaugeEl(el, isps[nm]);
+  });
+  const dIsps = ((liveRatesCache && liveRatesCache.device_isps) || {})[siteFilterDevice] || {};
+  document.querySelectorAll('[data-disprate]').forEach(el => {
+    updateSpeedPillEl(el, dIsps[el.getAttribute('data-disprate')]);
+  });
+  const dProfs = ((liveRatesCache && liveRatesCache.device_profiles) || {})[siteFilterDevice] || {};
+  document.querySelectorAll('[data-dprofrate]').forEach(el => {
+    updateSpeedPillEl(el, dProfs[el.getAttribute('data-dprofrate')]);
   });
   const totEl = document.getElementById('statsLiveTotal');
   if (totEl) updateSpeedPillEl(totEl, {total_bps: (liveRatesCache && liveRatesCache.total_bps) || 0});
@@ -5865,6 +5905,19 @@ function renderStatsTab(d) {
   (d.isps || []).forEach(x => {
     liveRatesCache.isps[x.name] = {tx_bps: x.tx_bps || 0, rx_bps: x.rx_bps || 0, total_bps: x.total_bps || 0};
   });
+  if (d.device_breakdown) {
+    liveRatesCache.device_isps = liveRatesCache.device_isps || {};
+    liveRatesCache.device_profiles = liveRatesCache.device_profiles || {};
+    Object.keys(d.device_breakdown).forEach(dn => {
+      const bd = d.device_breakdown[dn] || {};
+      const im = {};
+      (bd.isps || []).forEach(x => { im[x.name] = {tx_bps: x.tx_bps || 0, rx_bps: x.rx_bps || 0, total_bps: x.total_bps || 0}; });
+      const pm = {};
+      (bd.profiles || []).forEach(x => { pm[x.name] = {tx_bps: x.tx_bps || 0, rx_bps: x.rx_bps || 0, total_bps: x.total_bps || 0}; });
+      liveRatesCache.device_isps[dn] = im;
+      liveRatesCache.device_profiles[dn] = pm;
+    });
+  }
 
   const pt = d.period_totals || {};
   document.getElementById('stTotHour').textContent = pt.hour ? formatBytes(pt.hour.dev_total) : '0 B';
@@ -5977,6 +6030,66 @@ function renderStatsTab(d) {
     }).join('');
   }
   applyLiveRatesToDom();
+  renderStatsDeviceDetail();
+}
+
+function renderStatsDeviceDetail() {
+  const card = document.getElementById('statsDevDetailCard');
+  if (!card) return;
+  const devName = siteFilterDevice;
+  if (!devName || devName === 'all' || !statsCache) {
+    card.classList.add('hidden');
+    return;
+  }
+  const bd = (statsCache.device_breakdown && statsCache.device_breakdown[devName]) || {isps: [], profiles: []};
+  document.getElementById('statsDevDetailName').textContent = devName;
+  const pLabels = {
+    hour: T('Current Hour', 'ساعت جاری'),
+    day: T('Today', 'امروز'),
+    week: T('Last 7 Days', '۷ روز اخیر'),
+    month: T('Last 30 Days', '۳۰ روز اخیر'),
+  };
+  document.getElementById('statsDevDetailPeriod').textContent = pLabels[statsCache.period] || '';
+
+  const renderRows = (items, rateAttr, emptyMsg, isIsp) => {
+    if (!items || !items.length) return `<div class="stat-label m0">${emptyMsg}</div>`;
+    const totSum = Math.max(1, items.reduce((a, x) => a + Number(x.total_bytes || 0), 0));
+    const maxB = Math.max(1, ...items.map(x => Number(x.total_bytes || 0)));
+    return items.map(x => {
+      const share = x.total_bytes ? Math.round((Number(x.total_bytes || 0) / totSum) * 100) : 0;
+      const barPct = x.total_bytes ? Math.max(4, Math.round((Number(x.total_bytes || 0) / maxB) * 100)) : 0;
+      const title = isIsp ? (x.label || ISP_LABELS[x.name] || x.name) : x.name;
+      const pill = renderSpeedPillHtml(x.total_bps || 0, `${rateAttr}="${esc(x.name)}"`);
+      return `
+        <div>
+          <div class="row between wrap-row gap6">
+            <span class="fs12 fw700 ${isIsp ? '' : 'ltr'}">${esc(title)}</span>
+            ${pill}
+          </div>
+          <div class="row between wrap-row fs11 site-meta mt2 ltr num">
+            <span><strong style="color:var(--text)">${formatBytes(x.total_bytes)}</strong> (${share}%)</span>
+            <span>↓ ${formatBytes(x.rx_bytes)} · ↑ ${formatBytes(x.tx_bytes)}</span>
+          </div>
+          <div class="bar-track" style="margin-top:4px"><div class="bar-fill" style="width:${barPct}%"></div></div>
+        </div>
+      `;
+    }).join('');
+  };
+
+  document.getElementById('statsDevIspList').innerHTML = renderRows(
+    bd.isps || [],
+    'data-disprate',
+    T('No ISP traffic recorded for this device in this period.', 'در این بازه مصرفی به تفکیک ISP برای این دستگاه ثبت نشده است.'),
+    true
+  );
+  document.getElementById('statsDevProfList').innerHTML = renderRows(
+    bd.profiles || [],
+    'data-dprofrate',
+    T('No VPN tunnel traffic recorded (device may be in Direct mode).', 'مصرف تونل VPN ثبت نشده است (ممکن است دستگاه در حالت Direct باشد).'),
+    false
+  );
+  card.classList.remove('hidden');
+  applyLiveRatesToDom();
 }
 
 async function loadStatsTab(period=statsPeriod, manual=false) {
@@ -6026,6 +6139,23 @@ function renderDeviceSites(d) {
     }
   }
 
+  const blkBar = document.getElementById('blockedSitesBar');
+  const blkChips = document.getElementById('blockedSitesChips');
+  const blkCnt = document.getElementById('blockedSitesCnt');
+  const blkItems = Array.isArray(d.blocked_items) ? d.blocked_items : [];
+  if (blkBar && blkChips && blkCnt) {
+    if (!blkItems.length) {
+      blkBar.classList.add('hidden');
+    } else {
+      blkCnt.textContent = String(blkItems.length);
+      blkChips.innerHTML = blkItems.map(it => {
+        const tgtEsc = esc(it.target || '');
+        return `<span class="badge b-err row gap5 ltr num" style="padding:3px 8px">${tgtEsc} <button type="button" class="btn-ghost" data-unblk="${tgtEsc}" title="${esc(T('Unblock', 'رفع بلاک'))}" style="padding:0 4px;min-height:auto;line-height:1;font-size:13px;color:#fecaca">×</button></span>`;
+      }).join('');
+      blkBar.classList.remove('hidden');
+    }
+  }
+
   const wrap = document.getElementById('statsSitesList');
   if (!wrap) return;
   const rows = d.sites || [];
@@ -6055,6 +6185,7 @@ function renderDeviceSites(d) {
             <th>${sortHdr('rx_bytes', T('Download ↓', 'دانلود ↓'))}</th>
             <th>${sortHdr('tx_bytes', T('Upload ↑', 'آپلود ↑'))}</th>
             <th>${sortHdr('bw', T('Bandwidth', 'پهنای باند'))}</th>
+            <th>${T('Actions', 'عملیات')}</th>
           </tr>
         </thead>
         <tbody>
@@ -6068,11 +6199,22 @@ function renderDeviceSites(d) {
             const bwPill = isLive
               ? renderSpeedPillHtml(r.total_bps)
               : `<span class="badge b-mute ltr num" title="${esc(T('Window average bandwidth', 'میانگین پهنای باند در بازه انتخابی'))}">${formatSpeedParts(r.avg_bps).val} ${formatSpeedParts(r.avg_bps).unit} ${T('avg', 'میانگین')}</span>`;
+            const st = r.rule_status || '';
+            const stBadge = st === 'blocked'
+              ? ` <span class="badge b-err" style="font-size:9px;padding:1px 5px">${T('Blocked', 'بلاک‌شده')}</span>`
+              : (st === 'direct' ? ` <span class="badge b-info" style="font-size:9px;padding:1px 5px">${T('Direct', 'مستقیم')}</span>` : '');
+            const siteEsc = esc(r.site);
+            const dirBtn = st === 'direct'
+              ? `<button type="button" class="btn-sm btn-ghost" data-siteact="undirect" data-target="${siteEsc}" title="${esc(T('Remove from Direct list', 'حذف از لیست مستقیم'))}">${T('Remove Direct', 'حذف مستقیم')}</button>`
+              : `<button type="button" class="btn-sm btn-info" data-siteact="direct" data-target="${siteEsc}" title="${esc(T('Bypass VPN directly to this site/IP', 'عبور مستقیم و بدون تونل برای این سایت/IP'))}">${T('Direct', 'مستقیم')}</button>`;
+            const blkBtn = st === 'blocked'
+              ? `<button type="button" class="btn-sm btn-ghost" data-siteact="unblock" data-target="${siteEsc}" title="${esc(T('Unblock site/IP', 'رفع مسدودی'))}">${T('Unblock', 'رفع بلاک')}</button>`
+              : `<button type="button" class="btn-sm btn-err" data-siteact="block" data-target="${siteEsc}" title="${esc(T('Block all traffic to this site/IP', 'مسدود کردن ترافیک این سایت/IP'))}">${T('Block', 'بلاک')}</button>`;
             return `
               <tr>
                 <td class="num site-meta">${i + 1}</td>
                 <td>
-                  <div class="site-domain ltr">${esc(r.site)}</div>
+                  <div class="site-domain ltr">${siteEsc}${stBadge}</div>
                   ${subHint}
                 </td>
                 <td>
@@ -6082,6 +6224,7 @@ function renderDeviceSites(d) {
                 <td class="ltr num site-meta fw700" style="color:var(--text-2)">↓ ${formatBytes(r.rx_bytes)}</td>
                 <td class="ltr num site-meta">↑ ${formatBytes(r.tx_bytes)}</td>
                 <td>${bwPill}</td>
+                <td><div class="row gap5 wrap-row">${dirBtn}${blkBtn}</div></td>
               </tr>
             `;
           }).join('')}
@@ -7580,6 +7723,7 @@ document.getElementById('statsPeriodChips').addEventListener('click', e => {
 document.getElementById('btnRefreshSites').addEventListener('click', () => loadDeviceSites(true));
 document.getElementById('siteDevSelect').addEventListener('change', e => {
   siteFilterDevice = e.target.value || 'all';
+  renderStatsDeviceDetail();
   loadDeviceSites(false);
 });
 let _statsSiteSearchTimer = null;
@@ -7596,16 +7740,67 @@ document.getElementById('siteRangeChips').addEventListener('click', e => {
   if (siteFilterRange !== 'custom') loadDeviceSites(false);
 });
 document.getElementById('btnApplySiteCustom').addEventListener('click', () => loadDeviceSites(true));
-document.getElementById('statsSitesList').addEventListener('click', e => {
+document.getElementById('statsSitesList').addEventListener('click', async e => {
   const sbtn = e.target.closest('button[data-sitesort]');
-  if (!sbtn) return;
-  const col = sbtn.dataset.sitesort;
-  if (siteSortBy === col) {
-    siteSortDir = (siteSortDir === 'desc') ? 'asc' : 'desc';
-  } else {
-    siteSortBy = col;
-    siteSortDir = (col === 'site') ? 'asc' : 'desc';
+  if (sbtn) {
+    const col = sbtn.dataset.sitesort;
+    if (siteSortBy === col) {
+      siteSortDir = (siteSortDir === 'desc') ? 'asc' : 'desc';
+    } else {
+      siteSortBy = col;
+      siteSortDir = (col === 'site') ? 'asc' : 'desc';
+    }
+    loadDeviceSites(false);
+    return;
   }
+  const abtn = e.target.closest('button[data-siteact]');
+  if (!abtn) return;
+  const act = abtn.dataset.siteact;
+  const target = abtn.dataset.target || '';
+  if (!target) return;
+  abtn.disabled = true;
+  try {
+    if (act === 'block') {
+      await api('/api/blocked-sites/add', {method: 'POST', body: JSON.stringify({target})});
+      showToast(T(`Blocked: ${target}`, `مسدود شد: ${target}`));
+    } else if (act === 'unblock') {
+      await api('/api/blocked-sites/delete', {method: 'POST', body: JSON.stringify({target})});
+      showToast(T(`Unblocked: ${target}`, `رفع بلاک شد: ${target}`));
+    } else if (act === 'direct') {
+      const res = await api('/api/direct-sites/add', {method: 'POST', body: JSON.stringify({domains_text: target, category: 'سفارشی'})});
+      if (res && res.state) renderDirectSites(res.state);
+      showToast(T(`Added to Direct bypass: ${target}`, `به لیست مستقیم اضافه شد: ${target}`));
+    } else if (act === 'undirect') {
+      const st = await api('/api/direct-sites/delete', {method: 'POST', body: JSON.stringify({domain: target})});
+      renderDirectSites(st);
+      showToast(T(`Removed from Direct list: ${target}`, `از لیست مستقیم حذف شد: ${target}`));
+    }
+    await loadDeviceSites(false);
+  } catch (err) {
+    showToast(err.message, false);
+  } finally {
+    abtn.disabled = false;
+  }
+});
+document.getElementById('blockedSitesChips').addEventListener('click', async e => {
+  const ubtn = e.target.closest('button[data-unblk]');
+  if (!ubtn) return;
+  const target = ubtn.dataset.unblk || '';
+  ubtn.disabled = true;
+  try {
+    await api('/api/blocked-sites/delete', {method: 'POST', body: JSON.stringify({target})});
+    showToast(T(`Unblocked: ${target}`, `رفع بلاک شد: ${target}`));
+    await loadDeviceSites(false);
+  } catch (err) {
+    showToast(err.message, false);
+    ubtn.disabled = false;
+  }
+});
+document.getElementById('btnClearDevDetail').addEventListener('click', () => {
+  siteFilterDevice = 'all';
+  const sel = document.getElementById('siteDevSelect');
+  if (sel) sel.value = 'all';
+  renderStatsDeviceDetail();
   loadDeviceSites(false);
 });
 document.getElementById('statsDevicesList').addEventListener('click', e => {
@@ -7615,8 +7810,11 @@ document.getElementById('statsDevicesList').addEventListener('click', e => {
   siteFilterDevice = (siteFilterDevice === devName) ? 'all' : devName;
   const sel = document.getElementById('siteDevSelect');
   if (sel) sel.value = siteFilterDevice;
+  renderStatsDeviceDetail();
   loadDeviceSites(false);
-  document.getElementById('statsSitesCard')?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  if (siteFilterDevice !== 'all') {
+    document.getElementById('statsDevDetailCard')?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  }
 });
 document.getElementById('btnSaveEnabledIsps').addEventListener('click', saveEnabledIsps);
 document.getElementById('netApEnabled').addEventListener('change', e => {
