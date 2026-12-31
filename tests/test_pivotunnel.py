@@ -856,11 +856,15 @@ class PivoTunnelTests(unittest.TestCase):
 
         srv = self.srv
         orig_db = srv.STATS_DB_FILE
+        orig_ds = srv.DIRECT_SITES_FILE
+        orig_bs = srv.BLOCKED_SITES_FILE
         orig_skip_rdns = os.environ.get("PIVOTUNNEL_SKIP_RDNS")
         os.environ["PIVOTUNNEL_SKIP_RDNS"] = "1"
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 srv.STATS_DB_FILE = os.path.join(tmpdir, "stats.db")
+                srv.DIRECT_SITES_FILE = os.path.join(tmpdir, "direct-sites.json")
+                srv.BLOCKED_SITES_FILE = os.path.join(tmpdir, "blocked-sites.json")
                 with srv._stats_lock:
                     srv._pending_site_hourly.clear()
                     srv._pending_site_minute.clear()
@@ -928,6 +932,8 @@ class PivoTunnelTests(unittest.TestCase):
             else:
                 os.environ["PIVOTUNNEL_SKIP_RDNS"] = orig_skip_rdns
             srv.STATS_DB_FILE = orig_db
+            srv.DIRECT_SITES_FILE = orig_ds
+            srv.BLOCKED_SITES_FILE = orig_bs
             with srv._stats_lock:
                 srv._pending_site_hourly.clear()
                 srv._pending_site_minute.clear()

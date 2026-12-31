@@ -7121,7 +7121,14 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
     grand_total = grand_tx + grand_rx
 
     rows_out = []
-    ds_state = ensure_direct_sites()
+    ds_state = {}
+    if os.path.isfile(DIRECT_SITES_FILE):
+        try:
+            with _sites_lock:
+                with open(DIRECT_SITES_FILE, "r", encoding="utf-8") as f:
+                    ds_state = json.load(f)
+        except Exception:
+            ds_state = {}
     direct_set = {
         str(x.get("domain") or "").strip().lower()
         for x in (ds_state.get("domains") or [])
