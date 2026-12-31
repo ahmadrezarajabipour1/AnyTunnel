@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PivoTunnel — Multi-WAN Xray-core TPROXY Gateway &amp; MikroTik PBR Web Console</title>
+  <meta name="description" content="PivoTunnel is a self-hosted, bilingual (English / Persian RTL) multi-WAN Xray-core TPROXY gateway and MikroTik Policy-Based Routing (PBR) web console built on pure Python 3 stdlib. Supports VLESS, VMess, Trojan, Shadowsocks, WireGuard, Hysteria2, SOCKS, HTTP, and dialerProxy chains.">
+  <meta name="keywords" content="PivoTunnel, Xray-core, TPROXY, MikroTik, RouterOS, Policy-Based Routing, Multi-WAN, V2Ray, VLESS, VMess, Hysteria2, WireGuard, IPIP Tunnel, Self-Hosted VPN Gateway">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#070b12">
+  <link rel="canonical" href="https://ahmadrezarajabipour1.github.io/PivoTunnel/">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="PivoTunnel">
+  <meta property="og:title" content="PivoTunnel — Multi-WAN Xray-core TPROXY Gateway &amp; MikroTik PBR Console">
+  <meta property="og:description" content="Orchestrate per-device VPN/Direct routing, up to 16 WAN ISPs over IPIP tunnels, auto-switch benchmarking, IP cleanliness scoring, and real-time telemetry from a pure Python 3 web console.">
+  <meta property="og:url" content="https://ahmadrezarajabipour1.github.io/PivoTunnel/">
+
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="PivoTunnel — Multi-WAN Xray &amp; MikroTik PBR Console">
+  <meta name="twitter:description" content="Self-hosted Multi-WAN Xray-core TPROXY gateway &amp; MikroTik Policy-Based Routing console in pure Python 3 stdlib.">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "PivoTunnel",
+    "applicationCategory": "NetworkingApplication",
+    "operatingSystem": "Linux",
+    "softwareVersion": "1.2.1",
+    "license": "https://opensource.org/licenses/MIT",
+    "url": "https://ahmadrezarajabipour1.github.io/PivoTunnel/",
+    "codeRepository": "https://github.com/ahmadrezarajabipour1/PivoTunnel",
+    "downloadUrl": "https://github.com/ahmadrezarajabipour1/PivoTunnel/releases/tag/v1.2.1",
+    "programmingLanguage": "Python",
+    "description": "Bilingual multi-WAN Xray-core TPROXY Gateway and MikroTik Policy-Based Routing (PBR) web management console built purely on the Python 3 standard library."
+  }
+  </script>
+
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #070b12;
+      --surface: #0f1623;
+      --surface-2: #162032;
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #22d3ee;
+      --ok: #34d399;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      background: radial-gradient(circle at 20% 0%, rgba(56, 189, 248, 0.10), transparent 45%),
+                  radial-gradient(circle at 80% 10%, rgba(34, 211, 238, 0.08), transparent 40%),
+                  var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 24px 20px 64px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 14px; padding-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 1.25rem; color: #fff; }
+    .logo {
+      width: 38px; height: 38px; border-radius: 10px;
+      background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(34,211,238,0.12));
+      border: 1px solid rgba(56,189,248,0.4);
+      display: grid; place-items: center; color: var(--accent);
+    }
+    nav { display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.94rem; }
+    nav a { color: var(--muted); font-weight: 500; }
+    nav a:hover { color: #fff; }
+
+    .hero { padding: 48px 0 32px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 4px 12px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3);
+      color: var(--accent); font-size: 0.84rem; font-weight: 600; margin-bottom: 16px;
+    }
+    h1 {
+      margin: 0 0 14px; font-size: clamp(1.9rem, 4vw, 2.8rem);
+      line-height: 1.18; color: #fff; letter-spacing: -0.02em;
+    }
+    .lead { max-width: 760px; font-size: 1.08rem; color: var(--muted); margin: 0 0 26px; }
+    .cta { display: flex; flex-wrap: wrap; gap: 12px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 11px 18px; border-radius: 10px; font-weight: 600; font-size: 0.95rem;
+      border: 1px solid var(--border); background: var(--surface); color: #fff;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .btn:hover { transform: translateY(-1px); border-color: var(--accent); text-decoration: none; }
+    .btn-primary {
+      background: linear-gradient(135deg, #0284c7, #0ea5e9);
+      border-color: rgba(56, 189, 248, 0.6); color: #fff;
+    }
+
+    h2 { margin: 44px 0 16px; font-size: 1.45rem; color: #fff; }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 20px;
+    }
+    .card h3 { margin: 0 0 8px; font-size: 1.05rem; color: #fff; }
+    .card p { margin: 0; font-size: 0.93rem; color: var(--muted); }
+
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .tag {
+      padding: 4px 10px; border-radius: 8px; font-size: 0.82rem; font-weight: 600;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    pre {
+      background: #0a0f1a; border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 16px 18px; overflow-x: auto;
+      font-size: 0.88rem; line-height: 1.55; color: #cbd5e1;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .doc-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+    .doc-list li {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 12px 16px;
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    }
+    footer {
+      margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--border);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+      color: var(--muted); font-size: 0.88rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12a4 4 0 0 1 8 0"/><path d="M5 12h14"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
+        </div>
+        <span>PivoTunnel</span>
+      </div>
+      <nav aria-label="Documentation">
+        <a href="https://github.com/ahmadrezarajabipour1/PivoTunnel">GitHub Repo</a>
+        <a href="https://github.com/ahmadrezarajabipour1/PivoTunnel/blob/main/docs/SETUP_AND_MIKROTIK_GUIDE.md">Setup &amp; MikroTik</a>
+        <a href="https://github.com/ahmadrezarajabipour1/PivoTunnel/blob/main/docs/OPERATIONS_AND_TROUBLESHOOTING.md">Operations</a>
+        <a href="https://github.com/ahmadrezarajabipour1/PivoTunnel/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+        <a href="https://github.com/ahmadrezarajabipour1/PivoTunnel/blob/main/docs/README.fa.md">راهنمای فارسی</a>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <div class="pill">Open Source · Pure Python 3 Stdlib · MIT License · v1.2.1</div>
+      <h1>Multi-WAN Xray-core TPROXY Gateway &amp; MikroTik PBR Web Console</h1>
+      <p class="lead">
+        <strong>PivoTunnel</strong> orchestrates per-device, per-ISP, and per-tunnel routing on a Linux host behind MikroTik RouterOS (v6 &amp; v7) across up to 16 WAN links—featuring IPIP tunnels, automated speed benchmarking, intelligent failover, IP cleanliness scoring, subscription management, and a bilingual (English / Persian RTL) mobile-first UI.
+      </p>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://github.com/ahmadrezarajabipour1/PivoTunnel">
+          View on GitHub
+        </a>
+        <a class="btn" href="https://github.com/ahmadrezarajabipour1/PivoTunnel/blob/main/docs/SETUP_AND_MIKROTIK_GUIDE.md">
+          Complete Setup &amp; MikroTik Guide
+        </a>
+        <a class="btn" href="https://github.com/ahmadrezarajabipour1/PivoTunnel/releases/tag/v1.2.1">
+          Release v1.2.1
+        </a>
+      </div>
+    </section>
+
+    <section>
+      <h2>Core Capabilities</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Multi-WAN IPIP &amp; PBR</h3>
+          <p>Define 1 to 16 custom ISPs across separate subnets or VLANs. Each ISP gets its own Linux <code>sendThrough</code> bind IP, IPIP <code>/30</code> tunnel, TPROXY listener, and RouterOS routing marks with an integrated RouterOS script generator.</p>
+        </article>
+        <article class="card">
+          <h3>Per-Device Routing &amp; Bypass</h3>
+          <p>Route each LAN or Wi-Fi device via VPN or Direct WAN, group multi-subnet device IPs under one entry, and toggle full-tunnel vs. direct regional bypass (<code>bypass_iran</code>) independently per device.</p>
+        </article>
+        <article class="card">
+          <h3>Auto-Switch &amp; Watchdog</h3>
+          <p>Data-efficient 2-stream benchmarking (~7 MB / max 4s post-TTFB) automatically selects the fastest enabled ISP or candidate tunnel (&ge;15% hysteresis threshold) while keeping disabled metered ISPs ping-only.</p>
+        </article>
+        <article class="card">
+          <h3>Multi-Protocol &amp; Proxy Chains</h3>
+          <p>Add tunnels via interactive manual forms, Clipboard, QR images, WireGuard <code>.conf</code>, raw Xray JSON, share links, or multi-hop <code>dialerProxy</code> Proxy Chains.</p>
+          <div class="badges">
+            <span class="tag">VLESS</span>
+            <span class="tag">VMess</span>
+            <span class="tag">Trojan</span>
+            <span class="tag">Shadowsocks</span>
+            <span class="tag">Hysteria2</span>
+            <span class="tag">WireGuard</span>
+            <span class="tag">SOCKS4/5</span>
+            <span class="tag">HTTP/S</span>
+            <span class="tag">Chain</span>
+          </div>
+        </article>
+        <article class="card">
+          <h3>IP Quality &amp; Subscriptions</h3>
+          <p>Folder-style V2Ray subscription manager with batch 4-ISP testing, filtering, sorting, and IP cleanliness scoring across ip-api, proxycheck.io, Scamalytics, AbuseIPDB v2, and DNSBL.</p>
+        </article>
+        <article class="card">
+          <h3>Telemetry &amp; Hardened Security</h3>
+          <p>SQLite <code>stats.db</code> hourly/daily/weekly/monthly usage gauges per device, tunnel, and ISP, plus probe-only usage accounting, PBKDF2-SHA256 auth, CSRF tokens, and per-request CSP nonces.</p>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>Quick Installation (Ubuntu / Debian Gateway)</h2>
+      <pre>git clone https://github.com/ahmadrezarajabipour1/PivoTunnel.git
+cd PivoTunnel
+sudo bash scripts/install.sh</pre>
+    </section>
+
+    <section>
+      <h2>Documentation</h2>
+      <ul class="doc-list">
+        <li>
+          <span><strong>Setup &amp; MikroTik RouterOS Guide</strong> — Linux gateway prep, PEM SSH keys, IPIP, FastTrack &amp; No-NAT rules</span>
+          <a href="https://github.com/ahmadrezarajabipour1/PivoTunnel/blob/main/docs/SETUP_AND_MIKROTIK_GUIDE.md">Read Guide &rarr;</a>
+        </li>
+        <li>
+          <span><strong>Operations, Troubleshooting &amp; Recovery</strong> — Packet flow, RouterOS OOM prevention, 8-scenario playbook &amp; backup</span>
+          <a href="https://github.com/ahmadrezarajabipour1/PivoTunnel/blob/main/docs/OPERATIONS_AND_TROUBLESHOOTING.md">Read Playbook &rarr;</a>
+        </li>
+        <li>
+          <span><strong>Architecture Reference</strong> — Dynamic addressing, Xray rule ordering &amp; HTTP API overview</span>
+          <a href="https://github.com/ahmadrezarajabipour1/PivoTunnel/blob/main/docs/ARCHITECTURE.md">Read Architecture &rarr;</a>
+        </li>
+        <li>
+          <span><strong>راهنمای کامل فارسی</strong> — مستندات نصب، راه‌اندازی و ویژگی‌های PivoTunnel به زبان فارسی</span>
+          <a href="https://github.com/ahmadrezarajabipour1/PivoTunnel/blob/main/docs/README.fa.md">مشاهده راهنما &rarr;</a>
+        </li>
+      </ul>
+    </section>
+
+    <footer>
+      <span><strong>PivoTunnel</strong> &middot; Created by <a href="https://github.com/ahmadrezarajabipour1">ahmadrezarajabipour1</a></span>
+      <span><a href="https://github.com/ahmadrezarajabipour1/PivoTunnel">github.com/ahmadrezarajabipour1/PivoTunnel</a> &middot; MIT License</span>
+    </footer>
+  </div>
+</body>
+</html>
