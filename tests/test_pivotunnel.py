@@ -1090,6 +1090,84 @@ class PivoTunnelTests(unittest.TestCase):
             srv.mt_ssh = orig_mt
             srv._sample_xray_counters = orig_xr
 
+    def test_mt_ensure_traffic_flow_idempotent_and_dedups(self):
+        srv = self.srv
+        orig_mt = srv.mt_ssh
+        orig_skip = os.environ.pop("PIVOTUNNEL_SKIP_NETFLOW_SETUP", None)
+        fake_cfg = {
+            "gateway": {"lan_ip": "192.0.2.10", "subnet": "192.0.2.0/24"},
+            "router": {"host": "192.0.2.1"},
+        }
+        try:
+            # Case 1: already 1 valid v5 target + TF enabled + all 3 TZSP rules -> no write SSH call
+            calls = []
+            def mt_already_ok(cmd, **_kw):
+                calls.append(cmd)
+                return "\n".join([
+                    "===TF===",
+                    "enabled: yes",
+                    "===TFT===",
+                    " 0   src-address=0.0.0.0 dst-address=198.51.100.5 port=2055 version=9",
+                    f" 1   src-address=0.0.0.0 dst-address=192.0.2.10 port={srv.NETFLOW_PORT} version=5",
+                    "===TZSP===",
+                    " 0   chain=forward action=sniff-tzsp sniff-target=192.0.2.10 comment=PivoTZSP:DNS",
+                    " 1   chain=forward action=sniff-tzsp sniff-target=192.0.2.10 comment=PivoTZSP:TCP",
+                    " 2   chain=forward action=sniff-tzsp sniff-target=192.0.2.10 comment=PivoTZSP:QUIC",
+                ])
+            srv.mt_ssh = mt_already_ok
+            srv._mt_ensure_traffic_flow(fake_cfg)
+            self.assertEqual(len(calls), 1)
+            self.assertIn("target print terse without-paging", calls[0])
+
+            # Case 2: 3 duplicate targets for gateway IP -> removes duplicates and re-adds exactly 1
+            calls2 = []
+            def mt_dups(cmd, **_kw):
+                calls2.append(cmd)
+                if len(calls2) == 1:
+                    return "\n".join([
+                        "===TF===",
+                        "enabled: yes",
+                        "===TFT===",
+                        " 0   src-address=0.0.0.0 dst-address=198.51.100.5 port=2055 version=9",
+                        f" 1   src-address=0.0.0.0 dst-address=192.0.2.10 port={srv.NETFLOW_PORT} version=5",
+                        f" 2   src-address=0.0.0.0 dst-address=192.0.2.10 port={srv.NETFLOW_PORT} version=5",
+                        f" 3   src-address=0.0.0.0 dst-address=192.0.2.10 port={srv.NETFLOW_PORT} version=5",
+                        "===TZSP===",
+                        " 0   chain=forward action=sniff-tzsp sniff-target=192.0.2.10 comment=PivoTZSP:DNS",
+                        " 1   chain=forward action=sniff-tzsp sniff-target=192.0.2.10 comment=PivoTZSP:TCP",
+                        " 2   chain=forward action=sniff-tzsp sniff-target=192.0.2.10 comment=PivoTZSP:QUIC",
+                    ])
+                return ""
+            srv.mt_ssh = mt_dups
+            srv._mt_ensure_traffic_flow(fake_cfg)
+            self.assertEqual(len(calls2), 2)
+            self.assertIn(f'/ip traffic-flow target remove [find dst-address="192.0.2.10" port={srv.NETFLOW_PORT}]', calls2[1])
+            self.assertIn(f'/ip traffic-flow target add dst-address=192.0.2.10 port={srv.NETFLOW_PORT} version=5', calls2[1])
+
+            # Case 3: missing target -> adds without calling target remove
+            calls3 = []
+            def mt_missing(cmd, **_kw):
+                calls3.append(cmd)
+                if len(calls3) == 1:
+                    return "\n".join([
+                        "===TF===",
+                        "enabled: no",
+                        "===TFT===",
+                        " 0   src-address=0.0.0.0 dst-address=198.51.100.5 port=2055 version=9",
+                        "===TZSP===",
+                    ])
+                return ""
+            srv.mt_ssh = mt_missing
+            srv._mt_ensure_traffic_flow(fake_cfg)
+            self.assertEqual(len(calls3), 2)
+            self.assertIn('/ip traffic-flow set enabled=yes', calls3[1])
+            self.assertNotIn('/ip traffic-flow target remove', calls3[1])
+            self.assertIn(f'/ip traffic-flow target add dst-address=192.0.2.10 port={srv.NETFLOW_PORT} version=5', calls3[1])
+        finally:
+            srv.mt_ssh = orig_mt
+            if orig_skip is not None:
+                os.environ["PIVOTUNNEL_SKIP_NETFLOW_SETUP"] = orig_skip
+
 
 if __name__ == "__main__":
     unittest.main()

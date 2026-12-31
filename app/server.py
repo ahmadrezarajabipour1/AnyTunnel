@@ -5482,13 +5482,14 @@ def _mt_ensure_traffic_flow(cfg=None):
     srv_excl = _gw_server_range_expr(c)
     raw = mt_ssh(
         ':put "===TF==="; /ip traffic-flow print without-paging; '
-        ':put "===TFT==="; /ip traffic-flow target print without-paging; '
+        ':put "===TFT==="; /ip traffic-flow target print terse without-paging; '
         ':put "===TZSP==="; /ip firewall mangle print terse without-paging where chain=forward and comment~"^PivoTZSP:"',
         timeout=10,
     )
     sec = None
     tf_enabled = False
-    has_target = False
+    matching_targets = 0
+    matching_active_v5 = 0
     existing_tzsp = set()
     for ln in raw.splitlines():
         s = ln.strip()
@@ -5503,18 +5504,33 @@ def _mt_ensure_traffic_flow(cfg=None):
             continue
         if sec == "TF" and "enabled:" in s and "yes" in s:
             tf_enabled = True
-        elif sec == "TFT" and gw_ip in s and (f":{NETFLOW_PORT}" in s.replace("port=", ":") or f"port={NETFLOW_PORT}" in s):
-            has_target = True
+        elif sec == "TFT" and s:
+            m_dst = re.search(r'(?:^|\s)dst-address=([^\s]+)', s)
+            if m_dst:
+                dst_raw = m_dst.group(1)
+                dst_ip = dst_raw.rsplit(":", 1)[0] if ":" in dst_raw else dst_raw
+                m_port = re.search(r'(?:^|\s)port=(\d+)', s)
+                tgt_port = int(m_port.group(1)) if m_port else (int(dst_raw.rsplit(":", 1)[1]) if ":" in dst_raw and dst_raw.rsplit(":", 1)[1].isdigit() else 0)
+                if dst_ip == gw_ip and tgt_port == NETFLOW_PORT:
+                    matching_targets += 1
+                    m_flags = re.match(r'^\s*\d+\s+([A-Z]+)\s+\S+=', s)
+                    is_disabled = bool((m_flags and "X" in m_flags.group(1)) or "disabled=yes" in s)
+                    m_ver = re.search(r'(?:^|\s)version=(\d+)', s)
+                    tgt_ver = int(m_ver.group(1)) if m_ver else 5
+                    if not is_disabled and tgt_ver == 5:
+                        matching_active_v5 += 1
         elif sec == "TZSP":
             kv = _parse_kv_line(s)
-            cmt = kv.get("comment", "")
+            cmt = kv.get("comment", "").strip('"')
             if cmt.startswith("PivoTZSP:") and gw_ip in s:
                 existing_tzsp.add(cmt)
 
     cmds = []
     if not tf_enabled:
         cmds.append("/ip traffic-flow set enabled=yes interfaces=all active-flow-timeout=1m inactive-flow-timeout=15s; ")
-    if not has_target:
+    if not (matching_targets == 1 and matching_active_v5 == 1):
+        if matching_targets > 0:
+            cmds.append(f'/ip traffic-flow target remove [find dst-address="{gw_ip}" port={NETFLOW_PORT}]; ')
         cmds.append(f'/ip traffic-flow target add dst-address={gw_ip} port={NETFLOW_PORT} version=5; ')
 
     desired_tzsp = [
