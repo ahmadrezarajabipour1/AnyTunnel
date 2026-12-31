@@ -752,6 +752,118 @@ class PivoTunnelTests(unittest.TestCase):
             srv.mt_ssh = orig_mt
             srv.reapply_active_xray = orig_reapply
 
+    def test_site_traffic_parsers_netflow_v5_and_sni_dns(self):
+        import socket
+        import struct
+
+        srv = self.srv
+        # 1. NetFlow v5 binary decode
+        hdr = struct.pack("!HHIIIIBBH", 5, 2, 1000, 1700000000, 0, 1, 0, 0, 0)
+        rec1 = struct.pack(
+            "!4s4s4sHHIIIIHHBBBBHHBBH",
+            socket.inet_aton("192.168.10.50"), socket.inet_aton("142.250.1.1"), socket.inet_aton("0.0.0.0"),
+            1, 2, 10, 12000, 100, 200, 51234, 443, 0, 0x18, 6, 0, 0, 0, 24, 0, 0,
+        )
+        rec2 = struct.pack(
+            "!4s4s4sHHIIIIHHBBBBHHBBH",
+            socket.inet_aton("142.250.1.1"), socket.inet_aton("192.168.10.50"), socket.inet_aton("0.0.0.0"),
+            2, 1, 80, 95000, 100, 200, 443, 51234, 0, 0x18, 6, 0, 0, 0, 0, 24, 0,
+        )
+        recs = srv.decode_netflow_v5_packet(hdr + rec1 + rec2)
+        self.assertEqual(len(recs), 2)
+        self.assertEqual(recs[0], ("192.168.10.50", 51234, "142.250.1.1", 443, 6, 12000))
+        self.assertEqual(recs[1], ("142.250.1.1", 443, "192.168.10.50", 51234, 6, 95000))
+
+        # 2. DNS A response parser (with pointer compression 0xC00C)
+        qname = b"\x03www\x07youtube\x03com\x00"
+        dns_hdr = struct.pack("!HHHHHH", 0x1234, 0x8180, 1, 1, 0, 0)
+        dns_q = qname + struct.pack("!HH", 1, 1)
+        dns_a = b"\xC0\x0C" + struct.pack("!HHIH", 1, 1, 60, 4) + socket.inet_aton("142.250.1.1")
+        self.assertEqual(srv.parse_dns_answers(dns_hdr + dns_q + dns_a), [("youtube.com", "142.250.1.1")])
+
+        # 3. TLS ClientHello SNI parser
+        host_b = b"api.openai.com"
+        sni_entry = struct.pack("!BH", 0, len(host_b)) + host_b
+        sni_ext = struct.pack("!HH", 0, len(sni_entry) + 2) + struct.pack("!H", len(sni_entry)) + sni_entry
+        ch_body = b"\x03\x03" + (b"\x00" * 32) + b"\x00" + struct.pack("!H", 2) + b"\x13\x01" + b"\x01\x00" + struct.pack("!H", len(sni_ext)) + sni_ext
+        hs = b"\x01" + struct.pack("!I", len(ch_body))[1:] + ch_body
+        tls_rec = b"\x16\x03\x01" + struct.pack("!H", len(hs)) + hs
+        self.assertEqual(srv.parse_tls_sni(tls_rec), "api.openai.com")
+
+        # 4. HTTP Host header parser
+        self.assertEqual(srv.parse_http_host(b"GET / HTTP/1.1\r\nHost: WWW.Example.ORG:8080\r\n\r\n"), "example.org")
+
+    def test_site_traffic_ingestion_filtering_sorting_and_timeframes(self):
+        import time
+
+        srv = self.srv
+        orig_db = srv.STATS_DB_FILE
+        orig_skip_rdns = os.environ.get("PIVOTUNNEL_SKIP_RDNS")
+        os.environ["PIVOTUNNEL_SKIP_RDNS"] = "1"
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                srv.STATS_DB_FILE = os.path.join(tmpdir, "stats.db")
+                with srv._stats_lock:
+                    srv._pending_site_hourly.clear()
+                    srv._pending_site_minute.clear()
+                    srv._flow_domain_map.clear()
+                    srv._ip_domain_map.clear()
+                    srv._site_live_buckets.clear()
+                    srv._dev_ip_name_map["192.168.10.50"] = "Macbook M3"
+                    srv._dev_ip_name_map["192.168.10.51"] = "Phone"
+
+                now_ts = time.time()
+                srv._record_domain_hint("192.168.10.50", "142.250.1.1", "www.youtube.com", now_ts=now_ts)
+                srv._record_domain_hint("192.168.10.50", "172.64.155.209", "chatgpt.com", now_ts=now_ts)
+                srv._record_domain_hint("192.168.10.51", "93.184.216.34", "example.com", now_ts=now_ts)
+
+                # Ingest recent (within 5m) and older (3 days ago) flows, plus noise that MUST be filtered out
+                n1 = srv._ingest_netflow_records([
+                    ("192.168.10.50", 50000, "142.250.1.1", 443, 6, 10000),
+                    ("142.250.1.1", 443, "192.168.10.50", 50000, 6, 400000),   # youtube.com: 410000
+                    ("172.64.155.209", 443, "192.168.10.50", 50001, 6, 150000), # chatgpt.com: 150000
+                    ("93.184.216.34", 443, "192.168.10.51", 50002, 6, 999999),  # other device Phone
+                    ("192.168.10.11", 50795, "198.51.100.1", 443, 6, 888888),   # ISP bind IP (reserved) -> ignored
+                    ("192.168.10.50", 50005, "192.168.10.10", 8080, 6, 777777), # LAN-to-LAN -> ignored
+                ], now_ts=now_ts)
+                self.assertEqual(n1, 4)
+
+                old_ts = now_ts - 3 * 86400
+                srv._record_domain_hint("192.168.10.50", "1.1.1.1", "archive.org", now_ts=old_ts)
+                srv._ingest_netflow_records([
+                    ("1.1.1.1", 443, "192.168.10.50", 50010, 6, 900000),
+                ], now_ts=old_ts)
+
+                with srv._stats_lock:
+                    srv._stats_flush_pending_locked()
+
+                # Last 1h for Macbook M3: excludes Phone and excludes 3-day-old archive.org, sorted desc
+                r_1h = srv.get_device_sites_stats(device="Macbook M3", range_key="1h")
+                self.assertEqual([x["site"] for x in r_1h["sites"]], ["youtube.com", "chatgpt.com"])
+                self.assertEqual(r_1h["sites"][0]["rx_bytes"], 400000)
+                self.assertEqual(r_1h["sites"][0]["tx_bytes"], 10000)
+                self.assertEqual(r_1h["total_bytes"], 560000)
+
+                # Last 7d for Macbook M3: archive.org (900000) now ranks #1!
+                r_7d = srv.get_device_sites_stats(device="Macbook M3", range_key="7d")
+                self.assertEqual([x["site"] for x in r_7d["sites"]], ["archive.org", "youtube.com", "chatgpt.com"])
+
+                # Custom hours & query filter
+                r_q = srv.get_device_sites_stats(device="Macbook M3", hours=48, query="chat")
+                self.assertEqual([x["site"] for x in r_q["sites"]], ["chatgpt.com"])
+        finally:
+            if orig_skip_rdns is None:
+                os.environ.pop("PIVOTUNNEL_SKIP_RDNS", None)
+            else:
+                os.environ["PIVOTUNNEL_SKIP_RDNS"] = orig_skip_rdns
+            srv.STATS_DB_FILE = orig_db
+            with srv._stats_lock:
+                srv._pending_site_hourly.clear()
+                srv._pending_site_minute.clear()
+                srv._flow_domain_map.clear()
+                srv._ip_domain_map.clear()
+                srv._site_live_buckets.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

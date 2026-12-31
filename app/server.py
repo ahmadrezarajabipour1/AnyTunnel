@@ -3,6 +3,7 @@
 import base64
 import concurrent.futures
 import copy
+import ctypes
 import hashlib
 import hmac
 import importlib.machinery
@@ -12,9 +13,11 @@ import os
 import re
 import secrets
 import select
+import selectors
 import shutil
 import socket
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -59,6 +62,7 @@ MT_USER = "pivotunnel"
 LAN_DNS_IP = "192.168.10.10"
 TPROXY_PORT = 12345
 SOCKS_PORT = 30808
+NETFLOW_PORT = int(os.environ.get("PIVOTUNNEL_NETFLOW_PORT", "2055"))
 XRAY_API_PORT = 10085
 HTML_FILE = os.environ.get("PIVOTUNNEL_HTML_FILE", "/opt/xray-panel/index.html")
 LISTEN_HOST = os.environ.get("PIVOTUNNEL_LISTEN_HOST", "0.0.0.0")
@@ -4915,8 +4919,19 @@ _pending_dev_deltas = {}  # (hour_ts, dev_name) -> [tx, rx]
 _pending_prof_deltas = {}  # (hour_ts, prof_name) -> [tx, rx]
 _pending_isp_deltas = {}  # (hour_ts, isp_name) -> [tx, rx]
 _pending_test_deltas = {}  # (hour_ts, isp_name, tunnel_name, test_kind) -> [tx, rx, count]
+_pending_site_hourly = {}  # (hour_ts, dev_name, site_host, remote_ip) -> [tx, rx, flows]
+_pending_site_minute = {}  # (min_ts, dev_name, site_host, remote_ip) -> [tx, rx, flows]
 _pending_counter_vals = {}  # key -> last_val
 _last_db_flush = 0.0
+_last_site_prune = 0.0
+_dev_ip_name_map = {}  # client_ip -> dev_name
+_flow_domain_map = {}  # (client_ip, remote_ip) -> (host, ts)
+_ip_domain_map = {}    # remote_ip -> (host, ts)
+_rdns_cache = {}       # remote_ip -> (host_or_empty, ts)
+_rdns_inflight = set()
+_rdns_executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+_site_live_buckets = {}  # (dev_name, site_host) -> {sec: [tx, rx]}
+_netflow_runtime = {"active": False, "packets": 0, "records": 0, "last_rx_at": 0.0, "sniffer_active": False}
 _live_stats = {
     "devices": {},   # dev_name -> {"tx_bps": f, "rx_bps": f, "total_bps": f}
     "profiles": {},  # prof_name -> {"tx_bps": f, "rx_bps": f, "total_bps": f}
@@ -4972,6 +4987,30 @@ def _ensure_stats_schema(conn):
             key TEXT PRIMARY KEY,
             last_val INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS site_usage_hourly (
+            hour_ts INTEGER NOT NULL,
+            dev_name TEXT NOT NULL,
+            site_host TEXT NOT NULL,
+            remote_ip TEXT NOT NULL DEFAULT '',
+            tx_bytes INTEGER NOT NULL DEFAULT 0,
+            rx_bytes INTEGER NOT NULL DEFAULT 0,
+            flows INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (hour_ts, dev_name, site_host, remote_ip)
+        );
+        CREATE INDEX IF NOT EXISTS idx_site_usage_hr_dev
+            ON site_usage_hourly(dev_name, hour_ts);
+        CREATE TABLE IF NOT EXISTS site_usage_minute (
+            min_ts INTEGER NOT NULL,
+            dev_name TEXT NOT NULL,
+            site_host TEXT NOT NULL,
+            remote_ip TEXT NOT NULL DEFAULT '',
+            tx_bytes INTEGER NOT NULL DEFAULT 0,
+            rx_bytes INTEGER NOT NULL DEFAULT 0,
+            flows INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (min_ts, dev_name, site_host, remote_ip)
+        );
+        CREATE INDEX IF NOT EXISTS idx_site_usage_min_dev
+            ON site_usage_minute(dev_name, min_ts);
         """
     )
 
@@ -5105,10 +5144,11 @@ def _record_isp_probe_traffic(isp_name, rx_bytes, tx_bytes=0, tunnel_name="", te
 
 
 def _stats_flush_pending_locked():
-    global _last_db_flush
-    if not _pending_dev_deltas and not _pending_prof_deltas and not _pending_isp_deltas and not _pending_test_deltas and not _pending_counter_vals:
+    global _last_db_flush, _last_site_prune
+    if not _pending_dev_deltas and not _pending_prof_deltas and not _pending_isp_deltas and not _pending_test_deltas and not _pending_site_hourly and not _pending_site_minute and not _pending_counter_vals:
         return
     test_dirty = bool(_pending_test_deltas)
+    now_s = time.time()
     with _stats_db_lock:
         conn = _stats_db_connect()
         try:
@@ -5142,6 +5182,22 @@ def _stats_flush_pending_locked():
                     [(hts, isp, tun, kind, tx, rx, cnt) for (hts, isp, tun, kind), (tx, rx, cnt) in _pending_test_deltas.items()],
                 )
                 _pending_test_deltas.clear()
+            if _pending_site_hourly:
+                conn.executemany(
+                    "INSERT INTO site_usage_hourly(hour_ts, dev_name, site_host, remote_ip, tx_bytes, rx_bytes, flows) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(hour_ts, dev_name, site_host, remote_ip) DO UPDATE SET "
+                    "tx_bytes = tx_bytes + excluded.tx_bytes, rx_bytes = rx_bytes + excluded.rx_bytes, flows = flows + excluded.flows",
+                    [(hts, dn, sh, rip, v[0], v[1], v[2]) for (hts, dn, sh, rip), v in _pending_site_hourly.items()],
+                )
+                _pending_site_hourly.clear()
+            if _pending_site_minute:
+                conn.executemany(
+                    "INSERT INTO site_usage_minute(min_ts, dev_name, site_host, remote_ip, tx_bytes, rx_bytes, flows) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(min_ts, dev_name, site_host, remote_ip) DO UPDATE SET "
+                    "tx_bytes = tx_bytes + excluded.tx_bytes, rx_bytes = rx_bytes + excluded.rx_bytes, flows = flows + excluded.flows",
+                    [(mts, dn, sh, rip, v[0], v[1], v[2]) for (mts, dn, sh, rip), v in _pending_site_minute.items()],
+                )
+                _pending_site_minute.clear()
             if _pending_counter_vals:
                 conn.executemany(
                     "INSERT INTO counter_state(key, last_val) VALUES (?, ?) "
@@ -5149,6 +5205,10 @@ def _stats_flush_pending_locked():
                     list(_pending_counter_vals.items()),
                 )
                 _pending_counter_vals.clear()
+            if (now_s - _last_site_prune) >= 600.0:
+                conn.execute("DELETE FROM site_usage_minute WHERE min_ts < ?", (int(now_s) - 48 * 3600,))
+                conn.execute("DELETE FROM site_usage_hourly WHERE hour_ts < ?", (int(now_s) - 90 * 86400,))
+                _last_site_prune = now_s
             conn.commit()
             if test_dirty:
                 _write_test_usage_snapshot_locked(conn)
@@ -5157,8 +5217,47 @@ def _stats_flush_pending_locked():
             conn.close()
 
 
+def _mt_ensure_traffic_flow(cfg=None):
+    """Ensure MikroTik exports NetFlow v5 records to this gateway for per-site traffic visibility."""
+    if os.environ.get("PIVOTUNNEL_SKIP_NETFLOW_SETUP"):
+        return
+    c = cfg or get_network_config()
+    gw_ip = (c.get("gateway") or {}).get("lan_ip", "").strip()
+    if not gw_ip:
+        return
+    raw = mt_ssh(
+        ':put "===TF==="; /ip traffic-flow print without-paging; '
+        ':put "===TFT==="; /ip traffic-flow target print without-paging',
+        timeout=8,
+    )
+    in_tgt = False
+    tf_enabled = False
+    has_target = False
+    for ln in raw.splitlines():
+        s = ln.strip()
+        if s == "===TF===":
+            in_tgt = False
+            continue
+        if s == "===TFT===":
+            in_tgt = True
+            continue
+        if not in_tgt and "enabled:" in s and "yes" in s:
+            tf_enabled = True
+        if in_tgt and gw_ip in s and f":{NETFLOW_PORT}" in s.replace("port=", ":"):
+            has_target = True
+        elif in_tgt and gw_ip in s and f"port={NETFLOW_PORT}" in s:
+            has_target = True
+    cmds = []
+    if not tf_enabled:
+        cmds.append("/ip traffic-flow set enabled=yes interfaces=all active-flow-timeout=1m inactive-flow-timeout=15s; ")
+    if not has_target:
+        cmds.append(f'/ip traffic-flow target add dst-address={gw_ip} port={NETFLOW_PORT} version=5; ')
+    if cmds:
+        mt_ssh("".join(cmds), timeout=8)
+
+
 def mt_ensure_rx_counters():
-    """Ensure every individual device IP on MikroTik has a lightweight postrouting passthrough RX counter."""
+    """Ensure every individual device IP on MikroTik has a lightweight postrouting passthrough RX counter and NetFlow export."""
     raw = mt_ssh(
         ':put "===TX==="; /ip firewall mangle print terse without-paging where chain=prerouting; '
         ':put "===RX==="; /ip firewall mangle print terse without-paging where chain=postrouting',
@@ -5211,6 +5310,13 @@ def mt_ensure_rx_counters():
             changed = True
     if changed:
         mt_ssh("".join(ros), timeout=12)
+    if hosts:
+        with _stats_lock:
+            _dev_ip_name_map.update(hosts)
+    try:
+        _mt_ensure_traffic_flow()
+    except Exception:
+        pass
 
 
 _last_dev_isp_map = {}
@@ -5246,6 +5352,7 @@ def _sample_mikrotik_counters():
             except Exception:
                 continue
             name = cmt or addr
+            _dev_ip_name_map[addr] = name
             dev_samples.append((f"mt:tx:{addr}", "tx", name, bval))
             mode_isp = MARK_TO_MODE_ISP.get(mark)
             if mode_isp and dis_flag != "true":
@@ -5270,6 +5377,7 @@ def _sample_mikrotik_counters():
             except Exception:
                 continue
             name = cmt[3:].strip() if cmt.startswith("RX:") else (cmt or addr)
+            _dev_ip_name_map[addr] = name
             dev_samples.append((f"mt:rx:{addr}", "rx", name, bval))
             rx_rows.append((addr, bval))
     for addr, bval in rx_rows:
@@ -5617,6 +5725,692 @@ def get_stats_summary(period="day"):
         "profiles": profiles_out,
         "isps": isps_out,
         "timeline": timeline,
+    }
+
+
+_SITE_HOST_VALID_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+
+
+def normalize_site_host(raw):
+    """Normalize a captured domain/SNI/Host header into a clean lowercase hostname."""
+    s = (raw or "").strip().lower().rstrip(".")
+    if ":" in s and not s.startswith("["):
+        host_part, port_part = s.rsplit(":", 1)
+        if port_part.isdigit():
+            s = host_part
+    if s.startswith("www.") and len(s) > 4:
+        s = s[4:]
+    if len(s) > 120 or not _SITE_HOST_VALID_RE.match(s):
+        return ""
+    return s
+
+
+def parse_dns_answers(payload):
+    """Extract (domain, ipv4) tuples from a DNS response UDP payload."""
+    if not payload or len(payload) < 12:
+        return []
+    flags, qd, an = struct.unpack("!HHH", payload[2:8])
+    if (flags & 0x8000) == 0 or qd < 1 or an < 1:
+        return []
+
+    def _read_name(buf, off, depth=0):
+        labels = []
+        jumped = False
+        orig_next = off
+        while off < len(buf) and depth < 12:
+            ln = buf[off]
+            if ln == 0:
+                if not jumped:
+                    orig_next = off + 1
+                break
+            if (ln & 0xC0) == 0xC0:
+                if off + 1 >= len(buf):
+                    return "", len(buf)
+                ptr = ((ln & 0x3F) << 8) | buf[off + 1]
+                if not jumped:
+                    orig_next = off + 2
+                off = ptr
+                jumped = True
+                depth += 1
+                continue
+            off += 1
+            if off + ln > len(buf):
+                return "", len(buf)
+            labels.append(buf[off : off + ln].decode("ascii", "ignore"))
+            off += ln
+            if not jumped:
+                orig_next = off
+        return ".".join(labels).lower().strip("."), orig_next
+
+    off = 12
+    qname = ""
+    for idx in range(qd):
+        nm, off = _read_name(payload, off)
+        if idx == 0:
+            qname = nm
+        off += 4
+        if off > len(payload):
+            return []
+    out = []
+    for _ in range(an):
+        aname, off = _read_name(payload, off)
+        if off + 10 > len(payload):
+            break
+        rtype, rcls, _ttl, rdlen = struct.unpack("!HHIH", payload[off : off + 10])
+        off += 10
+        if off + rdlen > len(payload):
+            break
+        if rtype == 1 and rdlen == 4 and rcls == 1:
+            ip = socket.inet_ntoa(payload[off : off + 4])
+            dom = normalize_site_host(qname or aname)
+            if dom:
+                out.append((dom, ip))
+        off += rdlen
+    return out
+
+
+def parse_tls_sni(payload):
+    """Extract SNI hostname from a TLS ClientHello TCP payload."""
+    if not payload or len(payload) < 43 or payload[0] != 0x16 or payload[5] != 0x01:
+        return ""
+    off = 43
+    if off >= len(payload):
+        return ""
+    off += 1 + payload[off]
+    if off + 2 > len(payload):
+        return ""
+    off += 2 + struct.unpack("!H", payload[off : off + 2])[0]
+    if off >= len(payload):
+        return ""
+    off += 1 + payload[off]
+    if off + 2 > len(payload):
+        return ""
+    ext_total = struct.unpack("!H", payload[off : off + 2])[0]
+    off += 2
+    end = min(len(payload), off + ext_total)
+    while off + 4 <= end:
+        etype, elen = struct.unpack("!HH", payload[off : off + 4])
+        off += 4
+        if off + elen > end:
+            break
+        if etype == 0 and elen >= 5:
+            p = off + 2
+            while p + 3 <= off + elen:
+                nt = payload[p]
+                nl = struct.unpack("!H", payload[p + 1 : p + 3])[0]
+                p += 3
+                if nt == 0 and p + nl <= off + elen:
+                    return normalize_site_host(payload[p : p + nl].decode("ascii", "ignore"))
+                p += nl
+        off += elen
+    return ""
+
+
+def parse_http_host(payload):
+    """Extract HTTP Host header from a plain HTTP request TCP payload."""
+    if not payload or len(payload) < 12:
+        return ""
+    if not payload.startswith((b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b"PATCH ", b"CONNECT ")):
+        return ""
+    for ln in payload[:1024].split(b"\r\n")[1:20]:
+        if ln.lower().startswith(b"host:"):
+            return normalize_site_host(ln[5:].decode("ascii", "ignore"))
+    return ""
+
+
+def decode_netflow_v5_packet(data):
+    """Decode a NetFlow v5 UDP payload into a list of (src_ip, src_port, dst_ip, dst_port, proto, bytes)."""
+    if not data or len(data) < 24:
+        return []
+    ver, count = struct.unpack("!HH", data[:4])
+    if ver != 5 or count <= 0:
+        return []
+    out = []
+    max_cnt = min(count, (len(data) - 24) // 48)
+    for idx in range(max_cnt):
+        off = 24 + idx * 48
+        src_b, dst_b, _nh, _in, _out, _pkts, octets, _f, _l, sp, dp, _p1, _fl, prot, _tos, _sa, _da, _sm, _dm, _p2 = struct.unpack(
+            "!4s4s4sHHIIIIHHBBBBHHBBH", data[off : off + 48]
+        )
+        if octets <= 0:
+            continue
+        out.append((socket.inet_ntoa(src_b), sp, socket.inet_ntoa(dst_b), dp, prot, octets))
+    return out
+
+
+def _attach_ipv4_sniffer_bpf(sock, eth_offset=0):
+    """Attach a kernel classic-BPF filter so Python only wakes on DNS answers, HTTP requests, and TLS ClientHello."""
+    BPF_LD, BPF_LDX, BPF_ST, BPF_ALU, BPF_JMP, BPF_RET, BPF_MISC = 0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x07
+    BPF_B, BPF_H, BPF_ABS, BPF_IND, BPF_MSH, BPF_MEM = 0x10, 0x08, 0x20, 0x40, 0xA0, 0x60
+    BPF_ADD, BPF_RSH, BPF_LSH, BPF_JEQ, BPF_JSET, BPF_K, BPF_X, BPF_TAX, BPF_TXA = 0x00, 0x70, 0x60, 0x10, 0x40, 0x00, 0x08, 0x00, 0x80
+    if eth_offset == 14:
+        # Ethernet socket (ens160): capture IPv4 UDP src port 53 DNS responses only.
+        prog = [
+            (BPF_LD | BPF_H | BPF_ABS, 0, 0, 12),        # 0: ethertype
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 8, 0x0800),   # 1: IPv4 -> 2, drop=10
+            (BPF_LD | BPF_B | BPF_ABS, 0, 0, 14),        # 2: ip[0]
+            (BPF_ALU | BPF_RSH | BPF_K, 0, 0, 4),        # 3: version
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 5, 4),        # 4: ==4 -> 5, drop=10
+            (BPF_LD | BPF_B | BPF_ABS, 0, 0, 23),        # 5: ip proto
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 3, 17),       # 6: ==UDP -> 7, drop=10
+            (BPF_LD | BPF_H | BPF_ABS, 0, 0, 34),        # 7: UDP sport (ihl=20)
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 53),       # 8: ==53 -> 9(acc), drop=10
+            (BPF_RET | BPF_K, 0, 0, 1600),               # 9: accept
+            (BPF_RET | BPF_K, 0, 0, 0),                  # 10: drop
+        ]
+    else:
+        # Raw L3 IPv4 (tun-* IPIP virtual interfaces, offset 0)
+        prog = [
+            (BPF_LD | BPF_B | BPF_ABS, 0, 0, 0),         # 0: ip[0]
+            (BPF_ALU | BPF_RSH | BPF_K, 0, 0, 4),        # 1: version
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 26, 4),       # 2 -> drop=29
+            (BPF_LD | BPF_H | BPF_ABS, 0, 0, 6),         # 3: flags+frag
+            (BPF_JMP | BPF_JSET | BPF_K, 24, 0, 0x1FFF), # 4 -> drop=29
+            (BPF_LDX | BPF_B | BPF_MSH, 0, 0, 0),        # 5: X = ihl
+            (BPF_LD | BPF_B | BPF_ABS, 0, 0, 9),         # 6: proto
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 2, 17),       # 7 -> UDP=8, TCP=10
+            (BPF_LD | BPF_H | BPF_IND, 0, 0, 0),         # 8: UDP sport
+            (BPF_JMP | BPF_JEQ | BPF_K, 18, 19, 53),     # 9 -> acc=28, drop=29
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 18, 6),       # 10 -> 11, drop=29
+            (BPF_LD | BPF_H | BPF_IND, 0, 0, 2),         # 11: TCP dport
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 2, 80),       # 12 -> 13, 15
+            (BPF_LD | BPF_B | BPF_IND, 0, 0, 13),        # 13: TCP flags
+            (BPF_JMP | BPF_JSET | BPF_K, 13, 14, 0x08),  # 14 -> acc=28, drop=29
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 13, 443),     # 15 -> 16, drop=29
+            (BPF_MISC | BPF_TXA, 0, 0, 0),               # 16: A = ihl
+            (BPF_ST, 0, 0, 0),                           # 17: M[0] = ihl
+            (BPF_LD | BPF_B | BPF_IND, 0, 0, 12),        # 18: tcp[12]
+            (BPF_ALU | BPF_RSH | BPF_K, 0, 0, 4),        # 19
+            (BPF_ALU | BPF_LSH | BPF_K, 0, 0, 2),        # 20: doff
+            (BPF_LDX | BPF_MEM, 0, 0, 0),                # 21: X = ihl
+            (BPF_ALU | BPF_ADD | BPF_X, 0, 0, 0),        # 22: A = ihl + doff
+            (BPF_MISC | BPF_TAX, 0, 0, 0),               # 23: X = ihl + doff
+            (BPF_LD | BPF_B | BPF_IND, 0, 0, 0),         # 24: payload[0]
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 3, 0x16),     # 25 -> 26, drop=29
+            (BPF_LD | BPF_B | BPF_IND, 0, 0, 5),         # 26: payload[5]
+            (BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0x01),     # 27 -> acc=28, drop=29
+            (BPF_RET | BPF_K, 0, 0, 1600),               # 28: accept
+            (BPF_RET | BPF_K, 0, 0, 0),                  # 29: drop
+        ]
+    raw = b"".join(struct.pack("HBBI", c, jt, jf, k) for c, jt, jf, k in prog)
+    buf = ctypes.create_string_buffer(raw)
+    fprog = struct.pack("HP", len(prog), ctypes.addressof(buf))
+    sock.setsockopt(socket.SOL_SOCKET, 26, fprog)
+
+
+def _record_domain_hint(client_ip, remote_ip, host, now_ts=None):
+    norm = normalize_site_host(host)
+    if not norm or not remote_ip:
+        return
+    ts = now_ts or time.time()
+    with _stats_lock:
+        if len(_flow_domain_map) > 12000:
+            cutoff = ts - 7200.0
+            for k in [kk for kk, vv in _flow_domain_map.items() if vv[1] < cutoff]:
+                _flow_domain_map.pop(k, None)
+            if len(_flow_domain_map) > 12000:
+                _flow_domain_map.clear()
+        if len(_ip_domain_map) > 8000:
+            cutoff = ts - 7200.0
+            for k in [kk for kk, vv in _ip_domain_map.items() if vv[1] < cutoff]:
+                _ip_domain_map.pop(k, None)
+            if len(_ip_domain_map) > 8000:
+                _ip_domain_map.clear()
+        if client_ip:
+            _flow_domain_map[(client_ip, remote_ip)] = (norm, ts)
+        _ip_domain_map[remote_ip] = (norm, ts)
+
+
+def _rdns_lookup_worker(ip_str):
+    try:
+        old_t = socket.getdefaulttimeout()
+        socket.setdefaulttimeout(2.0)
+        try:
+            host, _aliases, _addrs = socket.gethostbyaddr(ip_str)
+            norm = normalize_site_host(host)
+        finally:
+            socket.setdefaulttimeout(old_t)
+    except Exception:
+        norm = ""
+    with _stats_lock:
+        if len(_rdns_cache) > 8000:
+            _rdns_cache.clear()
+        _rdns_cache[ip_str] = (norm, time.time())
+        _rdns_inflight.discard(ip_str)
+
+
+def _resolve_site_for_flow(client_ip, remote_ip, now_ts):
+    hit = _flow_domain_map.get((client_ip, remote_ip))
+    if hit and (now_ts - hit[1]) < 7200.0:
+        return hit[0]
+    ghit = _ip_domain_map.get(remote_ip)
+    if ghit and (now_ts - ghit[1]) < 7200.0:
+        return ghit[0]
+    rhit = _rdns_cache.get(remote_ip)
+    if rhit and (now_ts - rhit[1]) < 21600.0:
+        return rhit[0] or remote_ip
+    if not os.environ.get("PIVOTUNNEL_SKIP_RDNS") and remote_ip not in _rdns_inflight and len(_rdns_inflight) < 24:
+        _rdns_inflight.add(remote_ip)
+        try:
+            _rdns_executor.submit(_rdns_lookup_worker, remote_ip)
+        except Exception:
+            _rdns_inflight.discard(remote_ip)
+    return remote_ip
+
+
+def _build_excluded_flow_ips(cfg=None):
+    c = cfg or get_network_config()
+    excl = set(RESERVED_DEVICE_IPS)
+    gw = c.get("gateway") or {}
+    mt = c.get("mikrotik") or {}
+    for val in (gw.get("lan_ip"), gw.get("dns_ip"), mt.get("main_host"), mt.get("ap_host")):
+        if val:
+            excl.add(val)
+    for it in c.get("isps") or []:
+        for k in ("gw_ip", "bind_ip", "tun_local_ip", "tun_remote_ip", "mt_host"):
+            if it.get(k):
+                excl.add(it[k])
+    return excl
+
+
+def _classify_flow_endpoint(ip_str, excluded_ips, cfg):
+    """Return ('client'|'public'|'ignore')."""
+    if ip_str in excluded_ips or _is_tunnel_p2p_ip(ip_str, cfg):
+        return "ignore"
+    try:
+        ip_obj = ipaddress.IPv4Address(ip_str)
+    except Exception:
+        return "ignore"
+    if ip_obj.is_multicast or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_unspecified:
+        return "ignore"
+    if ip_obj.is_private:
+        return "client"
+    if ip_obj.is_global:
+        return "public"
+    return "ignore"
+
+
+def _ingest_netflow_records(records, now_ts=None):
+    """Attribute decoded NetFlow v5 records to per-device site/IP buckets."""
+    if not records:
+        return 0
+    ts = now_ts if now_ts is not None else time.time()
+    now_dt = datetime.fromtimestamp(ts)
+    hour_ts = int(now_dt.replace(minute=0, second=0, microsecond=0).timestamp())
+    min_ts = int(now_dt.replace(second=0, microsecond=0).timestamp())
+    sec_ts = int(ts)
+
+    cfg = get_network_config()
+    excluded_ips = _build_excluded_flow_ips(cfg)
+    ingested = 0
+
+    with _stats_lock:
+        dev_names = dict(_dev_ip_name_map)
+        for src_ip, _sp, dst_ip, _dp, _prot, octets in records:
+            c_src = _classify_flow_endpoint(src_ip, excluded_ips, cfg)
+            c_dst = _classify_flow_endpoint(dst_ip, excluded_ips, cfg)
+            if c_src == "client" and c_dst == "public":
+                direction, client_ip, remote_ip = "tx", src_ip, dst_ip
+            elif c_src == "public" and c_dst == "client":
+                direction, client_ip, remote_ip = "rx", dst_ip, src_ip
+            else:
+                continue
+
+            dev_name = dev_names.get(client_ip) or client_ip
+            site_host = _resolve_site_for_flow(client_ip, remote_ip, ts)
+            h_cur = _pending_site_hourly.setdefault((hour_ts, dev_name, site_host, remote_ip), [0, 0, 0])
+            m_cur = _pending_site_minute.setdefault((min_ts, dev_name, site_host, remote_ip), [0, 0, 0])
+            if direction == "tx":
+                h_cur[0] += octets
+                m_cur[0] += octets
+            else:
+                h_cur[1] += octets
+                m_cur[1] += octets
+            h_cur[2] += 1
+            m_cur[2] += 1
+
+            lb_key = (dev_name, site_host)
+            bmap = _site_live_buckets.setdefault(lb_key, {})
+            sb = bmap.setdefault(sec_ts, [0, 0])
+            sb[0 if direction == "tx" else 1] += octets
+            ingested += 1
+
+        # Keep live sliding window bounded
+        if len(_site_live_buckets) > 4000 or (sec_ts % 30 == 0):
+            cut = sec_ts - 90
+            for k in list(_site_live_buckets.keys()):
+                bm = _site_live_buckets[k]
+                for sk in [s for s in bm if s < cut]:
+                    bm.pop(sk, None)
+                if not bm:
+                    _site_live_buckets.pop(k, None)
+
+        if (ts - _last_db_flush) >= 6.0:
+            try:
+                _stats_flush_pending_locked()
+            except Exception:
+                pass
+    return ingested
+
+
+def _header_sniffer_loop():
+    """Low-overhead kernel-BPF listener capturing DNS A responses, TLS SNI, and HTTP Host headers."""
+    while True:
+        socks = []
+        sel = selectors.DefaultSelector()
+        try:
+            proto_all = socket.htons(0x0003)
+            gw_iface = ""
+            cfg = get_network_config()
+            tun_names = {it.get("tun_name", "") for it in cfg.get("isps") or [] if it.get("tun_name")}
+            for iface in os.listdir("/sys/class/net"):
+                if not (iface.startswith("tun-") or iface in tun_names or iface.startswith("ens") or iface.startswith("eth") or iface.startswith("enp")):
+                    continue
+                if iface == "tunl0":
+                    continue
+                is_tun = iface.startswith("tun-") or iface in tun_names
+                try:
+                    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, proto_all)
+                    _attach_ipv4_sniffer_bpf(s, eth_offset=0 if is_tun else 14)
+                    s.bind((iface, 0x0003))
+                    s.setblocking(False)
+                    sel.register(s, selectors.EVENT_READ, (iface, is_tun))
+                    socks.append(s)
+                except Exception:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+            _netflow_runtime["sniffer_active"] = bool(socks)
+            last_rescan = time.monotonic()
+            while (time.monotonic() - last_rescan) < 120.0:
+                events = sel.select(timeout=2.0)
+                if not events:
+                    continue
+                now_ts = time.time()
+                for key, _ in events:
+                    _iface, is_tun = key.data
+                    try:
+                        pkt, addr = key.fileobj.recvfrom(2048)
+                    except OSError:
+                        continue
+                    eth_off = 14 if (not is_tun or addr[2] == 1) else 0
+                    if eth_off == 14 and (len(pkt) < 14 or pkt[12:14] != b"\x08\x00"):
+                        continue
+                    ip_pkt = pkt[eth_off:]
+                    if len(ip_pkt) < 20 or (ip_pkt[0] >> 4) != 4:
+                        continue
+                    ihl = (ip_pkt[0] & 0x0F) * 4
+                    if ihl < 20 or ihl >= len(ip_pkt):
+                        continue
+                    proto = ip_pkt[9]
+                    src_ip = socket.inet_ntoa(ip_pkt[12:16])
+                    dst_ip = socket.inet_ntoa(ip_pkt[16:20])
+                    l4 = ip_pkt[ihl:]
+                    if proto == 17 and len(l4) >= 8:
+                        sp, _dp = struct.unpack("!HH", l4[:4])
+                        if sp == 53:
+                            for dom, ans_ip in parse_dns_answers(l4[8:]):
+                                _record_domain_hint(dst_ip, ans_ip, dom, now_ts)
+                    elif proto == 6 and len(l4) >= 20:
+                        _sp, dp = struct.unpack("!HH", l4[:4])
+                        doff = (l4[12] >> 4) * 4
+                        if doff < 20 or doff >= len(l4):
+                            continue
+                        pl = l4[doff:]
+                        if dp == 443:
+                            sni = parse_tls_sni(pl)
+                            if sni:
+                                _record_domain_hint(src_ip, dst_ip, sni, now_ts)
+                        elif dp == 80:
+                            host = parse_http_host(pl)
+                            if host:
+                                _record_domain_hint(src_ip, dst_ip, host, now_ts)
+        except Exception:
+            _netflow_runtime["sniffer_active"] = False
+            time.sleep(5.0)
+        finally:
+            _netflow_runtime["sniffer_active"] = False
+            sel.close()
+            for s in socks:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+
+
+def _netflow_collector_loop():
+    """Listen for MikroTik NetFlow v5 UDP datagrams on NETFLOW_PORT."""
+    while True:
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2 * 1024 * 1024)
+            except Exception:
+                pass
+            sock.bind(("0.0.0.0", NETFLOW_PORT))
+            sock.settimeout(5.0)
+            _netflow_runtime["active"] = True
+            while True:
+                try:
+                    data, _addr = sock.recvfrom(8192)
+                except socket.timeout:
+                    with _stats_lock:
+                        if (_pending_site_hourly or _pending_site_minute) and (time.time() - _last_db_flush) >= 6.0:
+                            try:
+                                _stats_flush_pending_locked()
+                            except Exception:
+                                pass
+                    continue
+                recs = decode_netflow_v5_packet(data)
+                if recs:
+                    n = _ingest_netflow_records(recs)
+                    _netflow_runtime["packets"] += 1
+                    _netflow_runtime["records"] += n
+                    _netflow_runtime["last_rx_at"] = time.time()
+        except Exception:
+            _netflow_runtime["active"] = False
+            time.sleep(5.0)
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+
+
+def _parse_ts_param(val):
+    if val is None or val == "":
+        return None
+    s = str(val).strip()
+    if s.isdigit():
+        return int(s)
+    for fmt in ("%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return int(datetime.strptime(s, fmt).timestamp())
+        except ValueError:
+            continue
+    raise ValueError("فرمت تاریخ یا بازه زمانی نامعتبر است")
+
+
+def _resolve_site_window(range_key="24h", hours=None, minutes=None, from_ts=None, to_ts=None, now_ts=None):
+    now_i = int(now_ts if now_ts is not None else time.time())
+    if from_ts is not None or to_ts is not None:
+        s_ts = _parse_ts_param(from_ts)
+        e_ts = _parse_ts_param(to_ts) if to_ts is not None else now_i
+        if s_ts is None:
+            s_ts = max(0, e_ts - 86400)
+        if e_ts <= s_ts:
+            raise ValueError("زمان پایان باید بزرگ‌تر از زمان شروع باشد")
+        span = e_ts - s_ts
+        use_min = (span <= 48 * 3600) and (s_ts >= now_i - 48 * 3600)
+        return s_ts, e_ts, ("minute" if use_min else "hour"), "custom"
+
+    if minutes is not None and str(minutes).strip():
+        m_val = max(1, min(60 * 24 * 90, int(minutes)))
+        s_ts = now_i - m_val * 60
+        return s_ts, now_i, ("minute" if m_val <= 48 * 60 else "hour"), f"{m_val}m"
+
+    if hours is not None and str(hours).strip():
+        h_val = max(1, min(24 * 90, int(hours)))
+        s_ts = now_i - h_val * 3600
+        return s_ts, now_i, ("minute" if h_val <= 48 else "hour"), f"{h_val}h"
+
+    rk = (range_key or "24h").strip().lower()
+    alias = {
+        "1h": (3600, "minute", "1h"),
+        "hour": (3600, "minute", "1h"),
+        "24h": (86400, "minute", "24h"),
+        "1d": (86400, "minute", "24h"),
+        "day": (86400, "minute", "24h"),
+        "7d": (7 * 86400, "hour", "7d"),
+        "1w": (7 * 86400, "hour", "7d"),
+        "week": (7 * 86400, "hour", "7d"),
+        "30d": (30 * 86400, "hour", "30d"),
+        "1m": (30 * 86400, "hour", "30d"),
+        "month": (30 * 86400, "hour", "30d"),
+    }
+    span_s, gran, norm_rk = alias.get(rk, (86400, "minute", "24h"))
+    return now_i - span_s, now_i, gran, norm_rk
+
+
+def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None, from_ts=None, to_ts=None, query="", limit=100):
+    """Return per-site/IP volume and bandwidth breakdown for one or all devices over any timeframe, sorted descending by bytes."""
+    now_ts = time.time()
+    start_ts, end_ts, gran, norm_range = _resolve_site_window(
+        range_key=range_key, hours=hours, minutes=minutes, from_ts=from_ts, to_ts=to_ts, now_ts=now_ts
+    )
+    dev_filter = (device or "").strip()
+    if dev_filter.lower() in ("all", "__all__"):
+        dev_filter = ""
+    q_low = (query or "").strip().lower()
+    try:
+        lim = max(1, min(500, int(limit or 100)))
+    except Exception:
+        lim = 100
+
+    bucket_step = 60 if gran == "minute" else 3600
+    b_start = (start_ts // bucket_step) * bucket_step
+    b_end = (end_ts // bucket_step) * bucket_step
+
+    table = "site_usage_minute" if gran == "minute" else "site_usage_hourly"
+    ts_col = "min_ts" if gran == "minute" else "hour_ts"
+
+    # Snapshot pending in-memory buffers + live sliding rates + known devices
+    with _stats_lock:
+        pend_src = _pending_site_minute if gran == "minute" else _pending_site_hourly
+        pend_items = list(pend_src.items())
+        known_devs = set(_dev_ip_name_map.values()) | set(_live_stats["devices"].keys())
+        rdns_snap = dict(_rdns_cache)
+        cut_live = int(now_ts) - 65
+        live_map = {}
+        for (dn, sh), bm in _site_live_buckets.items():
+            if dev_filter and dn != dev_filter:
+                continue
+            l_tx = sum(v[0] for sec, v in bm.items() if sec >= cut_live)
+            l_rx = sum(v[1] for sec, v in bm.items() if sec >= cut_live)
+            if l_tx or l_rx:
+                cur = live_map.setdefault(sh, [0.0, 0.0])
+                cur[0] += l_tx / 60.0
+                cur[1] += l_rx / 60.0
+        rt_snap = dict(_netflow_runtime)
+
+    agg = {}  # site_host -> {"tx": int, "rx": int, "flows": int, "ips": set()}
+    with _stats_db_lock:
+        conn = _stats_db_connect()
+        try:
+            _ensure_stats_schema(conn)
+            for (dn,) in conn.execute("SELECT DISTINCT dev_name FROM device_hourly"):
+                known_devs.add(dn)
+            for (dn,) in conn.execute("SELECT DISTINCT dev_name FROM site_usage_hourly"):
+                known_devs.add(dn)
+            for (dn,) in conn.execute("SELECT DISTINCT dev_name FROM site_usage_minute"):
+                known_devs.add(dn)
+
+            sql = (
+                f"SELECT site_host, remote_ip, COALESCE(SUM(tx_bytes),0), COALESCE(SUM(rx_bytes),0), COALESCE(SUM(flows),0) "
+                f"FROM {table} WHERE {ts_col} >= ? AND {ts_col} <= ? "
+            )
+            params = [b_start, b_end]
+            if dev_filter:
+                sql += "AND dev_name = ? "
+                params.append(dev_filter)
+            sql += "GROUP BY site_host, remote_ip"
+            for sh, rip, tx, rx, fl in conn.execute(sql, params):
+                entry = agg.setdefault(sh, {"tx": 0, "rx": 0, "flows": 0, "ips": set()})
+                entry["tx"] += int(tx)
+                entry["rx"] += int(rx)
+                entry["flows"] += int(fl)
+                if rip:
+                    entry["ips"].add(rip)
+        finally:
+            conn.close()
+
+    for (bts, dn, sh, rip), (tx, rx, fl) in pend_items:
+        if bts < b_start or bts > b_end:
+            continue
+        if dev_filter and dn != dev_filter:
+            continue
+        entry = agg.setdefault(sh, {"tx": 0, "rx": 0, "flows": 0, "ips": set()})
+        entry["tx"] += int(tx)
+        entry["rx"] += int(rx)
+        entry["flows"] += int(fl)
+        if rip:
+            entry["ips"].add(rip)
+
+    span_sec = max(1, end_ts - start_ts)
+    grand_tx = sum(v["tx"] for v in agg.values())
+    grand_rx = sum(v["rx"] for v in agg.values())
+    grand_total = grand_tx + grand_rx
+
+    rows_out = []
+    for sh, v in agg.items():
+        ips_sorted = sorted(v["ips"])
+        rdns_hint = ""
+        if sh in v["ips"]:
+            rh = rdns_snap.get(sh)
+            if rh and rh[0]:
+                rdns_hint = rh[0]
+        if q_low:
+            hay = " ".join([sh, rdns_hint] + ips_sorted).lower()
+            if q_low not in hay:
+                continue
+        tot = v["tx"] + v["rx"]
+        lr = live_map.get(sh, [0.0, 0.0])
+        l_tx = round(lr[0], 1)
+        l_rx = round(lr[1], 1)
+        rows_out.append({
+            "site": sh,
+            "rdns": rdns_hint,
+            "ips": ips_sorted[:5],
+            "ip_count": len(ips_sorted),
+            "tx_bytes": v["tx"],
+            "rx_bytes": v["rx"],
+            "total_bytes": tot,
+            "flows": v["flows"],
+            "share_pct": round((tot / grand_total) * 100.0, 1) if grand_total > 0 else 0.0,
+            "avg_bps": round(tot / span_sec, 1),
+            "tx_bps": l_tx,
+            "rx_bps": l_rx,
+            "total_bps": round(l_tx + l_rx, 1),
+        })
+
+    rows_out.sort(key=lambda r: (-r["total_bytes"], -r["total_bps"], r["site"]))
+    return {
+        "device": dev_filter or "all",
+        "devices": sorted(known_devs, key=lambda s: s.lower()),
+        "range": norm_range,
+        "granularity": gran,
+        "from_ts": start_ts,
+        "to_ts": end_ts,
+        "total_tx_bytes": grand_tx,
+        "total_rx_bytes": grand_rx,
+        "total_bytes": grand_total,
+        "site_count": len(rows_out),
+        "collector": rt_snap,
+        "sites": rows_out[:lim],
     }
 
 
@@ -6400,6 +7194,19 @@ class PanelHandler(BaseHTTPRequestHandler):
             elif path == "/api/stats/summary":
                 per = (qs.get("period", ["day"])[0] or "day").strip().lower()
                 self._json({"ok": True, "data": get_stats_summary(per)})
+            elif path == "/api/stats/sites":
+                dev = (qs.get("device", [""])[0] or "").strip()
+                rng = (qs.get("range", ["24h"])[0] or "24h").strip().lower()
+                hrs = qs.get("hours", [None])[0]
+                mins = qs.get("minutes", [None])[0]
+                f_ts = qs.get("from", [None])[0]
+                t_ts = qs.get("to", [None])[0]
+                q_str = (qs.get("q", [""])[0] or "").strip()
+                lim = qs.get("limit", ["100"])[0]
+                self._json({"ok": True, "data": get_device_sites_stats(
+                    device=dev, range_key=rng, hours=hrs, minutes=mins,
+                    from_ts=f_ts, to_ts=t_ts, query=q_str, limit=lim,
+                )})
             elif path == "/api/mt/night-links":
                 self._json({"ok": True, "data": mt_night_links_status()})
             elif path == "/api/mt/ap/wifi/status":
@@ -6790,5 +7597,9 @@ if __name__ == "__main__":
     t.start()
     ts = threading.Thread(target=_stats_collector_loop, daemon=True)
     ts.start()
+    tn = threading.Thread(target=_netflow_collector_loop, daemon=True)
+    tn.start()
+    tp = threading.Thread(target=_header_sniffer_loop, daemon=True)
+    tp.start()
     srv = PanelHTTPServer((LISTEN_HOST, LISTEN_PORT), PanelHandler)
     srv.serve_forever()

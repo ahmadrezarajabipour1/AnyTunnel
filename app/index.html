@@ -764,6 +764,21 @@
     padding: 12px 8px 6px; background: #090e17; border: 1px solid var(--border);
     border-radius: var(--radius-sm); overflow-x: auto;
   }
+  .site-tbl-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #090e17; }
+  .site-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .site-tbl th {
+    text-align: start; font-size: 11px; color: var(--muted); font-weight: 700;
+    padding: 9px 10px; border-bottom: 1px solid var(--border); background: rgba(15, 23, 42, 0.72); white-space: nowrap;
+  }
+  .site-tbl td { padding: 9px 10px; border-bottom: 1px solid rgba(148, 163, 184, 0.08); vertical-align: middle; }
+  .site-tbl tr:last-child td { border-bottom: none; }
+  .site-tbl tr:hover td { background: rgba(56, 189, 248, 0.04); }
+  .site-domain { font-weight: 700; color: var(--text); word-break: break-word; }
+  .site-meta { font-size: 11px; color: var(--muted); }
+  .stats-item.is-clickable { cursor: pointer; transition: border-color 0.15s ease, transform 0.12s ease; }
+  .stats-item.is-clickable:hover { border-color: rgba(56, 189, 248, 0.45); }
+  .stats-item.is-site-active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35); }
+  }
   .tl-col {
     flex: 1 0 18px; min-width: 16px; display: flex; flex-direction: column;
     align-items: center; justify-content: flex-end; gap: 4px; height: 100%;
@@ -1484,6 +1499,70 @@
         <span class="badge b-mute" data-fa="کل ترافیک شبکه">Total Network Traffic</span>
       </div>
       <div id="statsTimelineChart" class="tl-chart"></div>
+    </div>
+
+    <div id="statsSitesCard" class="card">
+      <div class="card-head wrap-row">
+        <div class="row wrap-row gap8">
+          <h2 class="card-title">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <span data-fa="مصرف سایت‌ها و IPهای هر دستگاه (مرتب‌شده بر اساس حجم)">Visited Sites &amp; IPs by Device (Sorted by Volume)</span>
+          </h2>
+          <span id="siteCollectorBadge" class="badge b-mute fs11"></span>
+        </div>
+        <div class="row wrap-row">
+          <span id="siteSumBadge" class="badge b-ok ltr num">0 B</span>
+          <button id="btnRefreshSites" type="button" class="btn-sm btn-ghost" data-fa="بروزرسانی">Refresh</button>
+        </div>
+      </div>
+
+      <div class="grid2 mb10">
+        <div>
+          <label for="siteDevSelect" class="stat-label" data-fa="انتخاب دستگاه">Device</label>
+          <select id="siteDevSelect" class="ltr">
+            <option value="all" data-fa="همه دستگاه‌ها">All Devices</option>
+          </select>
+        </div>
+        <div>
+          <label for="statsSiteSearchInput" class="stat-label" data-fa="جستجوی دامنه یا IP">Filter Domain / IP</label>
+          <input id="statsSiteSearchInput" class="ltr" placeholder="e.g. youtube.com or 172.64…" data-fa-ph="مثلاً youtube.com یا IP…" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+
+      <div id="siteRangeChips" class="chips mb10" role="group" aria-label="Site traffic period" data-fa-aria="بازه زمانی سایت‌ها">
+        <button type="button" class="chip" data-siterange="1h" data-fa="۱ ساعت گذشته">Last 1h</button>
+        <button type="button" class="chip active" data-siterange="24h" data-fa="۱ روز گذشته">Last 24h</button>
+        <button type="button" class="chip" data-siterange="7d" data-fa="۱ هفته گذشته">Last 7d</button>
+        <button type="button" class="chip" data-siterange="30d" data-fa="۱ ماه گذشته">Last 30d</button>
+        <button type="button" class="chip" data-siterange="custom" data-fa="بازه زمانی دلخواه">Custom Range</button>
+      </div>
+
+      <div id="siteCustomBar" class="stat-box mb10 hidden" style="padding:10px">
+        <div class="grid2 mb8">
+          <div>
+            <label for="siteCustomHours" class="stat-label" data-fa="تعداد ساعت اخیر (مثلاً 6 یا 48 یا 360)">Last N Hours (optional)</label>
+            <input id="siteCustomHours" type="number" min="1" max="2160" class="ltr num" placeholder="e.g. 12" data-fa-ph="مثلاً 12">
+          </div>
+          <div class="row wrap-row gap8" style="align-items:flex-end">
+            <div style="flex:1;min-width:130px">
+              <label for="siteFromInput" class="stat-label" data-fa="از تاریخ/ساعت">From</label>
+              <input id="siteFromInput" type="datetime-local" class="ltr num">
+            </div>
+            <div style="flex:1;min-width:130px">
+              <label for="siteToInput" class="stat-label" data-fa="تا تاریخ/ساعت">To</label>
+              <input id="siteToInput" type="datetime-local" class="ltr num">
+            </div>
+          </div>
+        </div>
+        <div class="row between wrap-row">
+          <span class="stat-label m0" data-fa="می‌توانید فقط «تعداد ساعت اخیر» یا بازه «از … تا …» را مشخص کنید.">Specify Last N Hours OR an exact From/To window (minute granularity up to 48h, hourly up to 90d).</span>
+          <button id="btnApplySiteCustom" type="button" class="btn-primary btn-sm" data-fa="اعمال بازه">Apply Range</button>
+        </div>
+      </div>
+
+      <div id="statsSitesList">
+        <div class="empty-state" data-fa="در حال بارگذاری مصرف سایت‌ها…">Loading site traffic breakdown…</div>
+      </div>
     </div>
   </section>
 
@@ -2210,6 +2289,9 @@ let subBatchGid = '';
 let subBatchLabel = '';
 let statsPeriod = 'day';
 let statsCache = null;
+let siteStatsCache = null;
+let siteFilterDevice = 'all';
+let siteFilterRange = '24h';
 let liveRatesCache = {devices: {}, profiles: {}, isps: {}, total_bps: 0};
 let statsLiveTimer = null;
 let ispTestCache = {};
@@ -2351,6 +2433,7 @@ function setUiLang(lang) {
     renderSubsGroups();
   }
   if (statsCache && typeof renderStatsTab === 'function') renderStatsTab(statsCache);
+  if (siteStatsCache && typeof renderDeviceSites === 'function') renderDeviceSites(siteStatsCache);
   if (directSitesState && typeof renderDirectSites === 'function') renderDirectSites(directSitesState);
   if (netSettingsStateCache && typeof renderNetworkSettingsForm === 'function') renderNetworkSettingsForm(netSettingsStateCache);
   if (!document.getElementById('appView').classList.contains('hidden')) {
@@ -5823,9 +5906,10 @@ function renderStatsTab(d) {
     devsEl.innerHTML = devs.map(x => {
       const share = x.total_bytes ? Math.round((Number(x.total_bytes || 0) / devTotSum) * 100) : 0;
       const nmEsc = esc(x.name);
+      const isPicked = (siteFilterDevice === x.name);
       const gauge = renderSpeedGaugeHtml(x.total_bps || 0, `data-dev-gauge="${nmEsc}"`);
       return `
-        <div class="stats-item">
+        <div class="stats-item is-clickable ${isPicked ? 'is-site-active' : ''}" data-statdev="${nmEsc}" title="${esc(T('Click to filter visited sites for this device', 'برای مشاهده سایت‌های بازشده توسط این دستگاه کلیک کنید'))}">
           ${gauge}
           <div class="stats-info">
             <div class="stats-name ltr" title="${nmEsc}">${nmEsc}</div>
@@ -5890,9 +5974,140 @@ function renderStatsTab(d) {
 async function loadStatsTab(period=statsPeriod, manual=false) {
   statsPeriod = period || 'day';
   try {
-    const d = await api('/api/stats/summary?period=' + encodeURIComponent(statsPeriod));
+    const [d] = await Promise.all([
+      api('/api/stats/summary?period=' + encodeURIComponent(statsPeriod)),
+      loadDeviceSites(false),
+    ]);
     renderStatsTab(d);
     if (manual) showToast(T('Traffic telemetry refreshed', 'آمار مصرف بروزرسانی شد'));
+  } catch (e) {
+    if (manual) showToast(e.message, false);
+  }
+}
+
+function renderDeviceSites(d) {
+  if (!d) return;
+  siteStatsCache = d;
+  const sel = document.getElementById('siteDevSelect');
+  if (sel) {
+    const prev = siteFilterDevice || d.device || 'all';
+    const devs = Array.isArray(d.devices) ? d.devices : [];
+    const opts = [`<option value="all">${T('All Devices', 'همه دستگاه‌ها')}</option>`];
+    devs.forEach(nm => {
+      opts.push(`<option value="${esc(nm)}" ${prev === nm ? 'selected' : ''}>${esc(nm)}</option>`);
+    });
+    if (prev && prev !== 'all' && !devs.includes(prev)) {
+      opts.push(`<option value="${esc(prev)}" selected>${esc(prev)}</option>`);
+    }
+    sel.innerHTML = opts.join('');
+    sel.value = prev;
+  }
+  const sumB = document.getElementById('siteSumBadge');
+  if (sumB) sumB.textContent = formatBytes(d.total_bytes || 0);
+
+  const colB = document.getElementById('siteCollectorBadge');
+  if (colB) {
+    const c = d.collector || {};
+    if (c.active) {
+      colB.className = 'badge b-ok fs11';
+      colB.textContent = T(
+        `NetFlow + SNI Active (${Number(c.records || 0).toLocaleString()} flows)`,
+        `پایش فعال (${Number(c.records || 0).toLocaleString()} جریان)`
+      );
+    } else {
+      colB.className = 'badge b-warn fs11';
+      colB.textContent = T('Collector standby', 'در انتظار جریان شبکه');
+    }
+  }
+
+  const wrap = document.getElementById('statsSitesList');
+  if (!wrap) return;
+  const rows = d.sites || [];
+  if (!rows.length) {
+    wrap.innerHTML = `<div class="empty-state">${T(
+      'No site traffic recorded in this timeframe yet. Usage begins accumulating as devices browse the internet.',
+      'در این بازه زمانی هنوز مصرفی به تفکیک سایت ثبت نشده است. با مرور اینترنت توسط دستگاه‌ها، فهرست به‌صورت خودکار پر می‌شود.'
+    )}</div>`;
+    return;
+  }
+  const maxBytes = Math.max(1, Number(rows[0].total_bytes || 1));
+  wrap.innerHTML = `
+    <div class="site-tbl-wrap">
+      <table class="site-tbl">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>${T('Site / Destination IP', 'سایت / آدرس IP مقصد')}</th>
+            <th>${T('Total Volume', 'حجم کل')}</th>
+            <th>${T('Download ↓ / Upload ↑', 'دانلود ↓ / آپلود ↑')}</th>
+            <th>${T('Live / Avg Bandwidth', 'پهنای باند لحظه‌ای / میانگین')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((r, i) => {
+            const pctBar = Math.max(4, Math.round((Number(r.total_bytes || 0) / maxBytes) * 100));
+            const ipsStr = (r.ips || []).join(', ');
+            const subHint = r.rdns
+              ? `<div class="site-meta ltr">${esc(r.rdns)}</div>`
+              : (ipsStr && ipsStr !== r.site ? `<div class="site-meta ltr num">${esc(ipsStr)}${r.ip_count > (r.ips || []).length ? ` (+${r.ip_count - r.ips.length})` : ''}</div>` : '');
+            const isLive = Number(r.total_bps || 0) > 0;
+            const bwPill = isLive
+              ? renderSpeedPillHtml(r.total_bps)
+              : `<span class="badge b-mute ltr num" title="${esc(T('Window average bandwidth', 'میانگین پهنای باند در بازه انتخابی'))}">${formatSpeedParts(r.avg_bps).val} ${formatSpeedParts(r.avg_bps).unit} ${T('avg', 'میانگین')}</span>`;
+            return `
+              <tr>
+                <td class="num site-meta">${i + 1}</td>
+                <td>
+                  <div class="site-domain ltr">${esc(r.site)}</div>
+                  ${subHint}
+                </td>
+                <td>
+                  <div class="ltr num fw700">${formatBytes(r.total_bytes)} <span class="badge b-ok num" style="font-size:9px;padding:1px 5px">${esc(r.share_pct)}%</span></div>
+                  <div class="bar-track" style="margin-top:4px;min-width:90px"><div class="bar-fill" style="width:${pctBar}%"></div></div>
+                </td>
+                <td class="ltr num site-meta">↓ ${formatBytes(r.rx_bytes)}<br>↑ ${formatBytes(r.tx_bytes)}</td>
+                <td>${bwPill}</td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+async function loadDeviceSites(manual=false) {
+  try {
+    const params = new URLSearchParams();
+    params.set('device', siteFilterDevice || 'all');
+    params.set('limit', '150');
+    const q = (document.getElementById('statsSiteSearchInput')?.value || '').trim();
+    if (q) params.set('q', q);
+
+    if (siteFilterRange === 'custom') {
+      const hrs = (document.getElementById('siteCustomHours')?.value || '').trim();
+      const fromV = (document.getElementById('siteFromInput')?.value || '').trim();
+      const toV = (document.getElementById('siteToInput')?.value || '').trim();
+      if (fromV || toV) {
+        if (fromV) params.set('from', fromV);
+        if (toV) params.set('to', toV);
+      } else if (hrs) {
+        params.set('hours', hrs);
+      } else {
+        params.set('range', '24h');
+      }
+    } else {
+      params.set('range', siteFilterRange || '24h');
+    }
+
+    const d = await api('/api/stats/sites?' + params.toString());
+    renderDeviceSites(d);
+    if (statsCache) {
+      document.querySelectorAll('#statsDevicesList [data-statdev]').forEach(el => {
+        el.classList.toggle('is-site-active', el.dataset.statdev === siteFilterDevice);
+      });
+    }
+    if (manual) showToast(T('Site breakdown refreshed', 'آمار سایت‌ها بروزرسانی شد'));
   } catch (e) {
     if (manual) showToast(e.message, false);
   }
@@ -7344,6 +7559,35 @@ document.getElementById('statsPeriodChips').addEventListener('click', e => {
   document.querySelectorAll('#statsPeriodChips .chip').forEach(b => b.classList.remove('active'));
   ch.classList.add('active');
   loadStatsTab(ch.dataset.speriod, false);
+});
+document.getElementById('btnRefreshSites').addEventListener('click', () => loadDeviceSites(true));
+document.getElementById('siteDevSelect').addEventListener('change', e => {
+  siteFilterDevice = e.target.value || 'all';
+  loadDeviceSites(false);
+});
+let _statsSiteSearchTimer = null;
+document.getElementById('statsSiteSearchInput').addEventListener('input', () => {
+  clearTimeout(_statsSiteSearchTimer);
+  _statsSiteSearchTimer = setTimeout(() => loadDeviceSites(false), 260);
+});
+document.getElementById('siteRangeChips').addEventListener('click', e => {
+  const ch = e.target.closest('button[data-siterange]');
+  if (!ch) return;
+  siteFilterRange = ch.dataset.siterange;
+  document.querySelectorAll('#siteRangeChips .chip').forEach(b => b.classList.toggle('active', b === ch));
+  document.getElementById('siteCustomBar').classList.toggle('hidden', siteFilterRange !== 'custom');
+  if (siteFilterRange !== 'custom') loadDeviceSites(false);
+});
+document.getElementById('btnApplySiteCustom').addEventListener('click', () => loadDeviceSites(true));
+document.getElementById('statsDevicesList').addEventListener('click', e => {
+  const card = e.target.closest('[data-statdev]');
+  if (!card) return;
+  const devName = card.dataset.statdev || 'all';
+  siteFilterDevice = (siteFilterDevice === devName) ? 'all' : devName;
+  const sel = document.getElementById('siteDevSelect');
+  if (sel) sel.value = siteFilterDevice;
+  loadDeviceSites(false);
+  document.getElementById('statsSitesCard')?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
 });
 document.getElementById('btnSaveEnabledIsps').addEventListener('click', saveEnabledIsps);
 document.getElementById('netApEnabled').addEventListener('change', e => {
