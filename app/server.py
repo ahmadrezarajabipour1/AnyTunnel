@@ -5862,6 +5862,17 @@ def _stats_sample_once(ui_active=False):
 def _stats_collector_loop():
     _stats_db_init()
     try:
+        with _stats_lock:
+            for dr_ip, dr_obj in (load_device_routes() or {}).items():
+                if isinstance(dr_obj, dict) and dr_obj.get("comment"):
+                    nm = str(dr_obj["comment"]).strip()
+                    for cand_ip in ([dr_ip] + list(dr_obj.get("ips") or [])):
+                        c_s = str(cand_ip or "").strip()
+                        if c_s and "/" not in c_s:
+                            _dev_ip_name_map.setdefault(c_s, nm)
+    except Exception:
+        pass
+    try:
         mt_ensure_rx_counters()
     except Exception:
         pass
@@ -6763,7 +6774,7 @@ def _ingest_netflow_records(records, now_ts=None):
         return 0
     ts = now_ts if now_ts is not None else time.time()
     sec_ts = int(ts)
-    hour_ts = (sec_ts // 3600) * 3600
+    hour_ts = int(datetime.fromtimestamp(ts).replace(minute=0, second=0, microsecond=0).timestamp())
     min_ts = (sec_ts // 60) * 60
 
     cfg = get_network_config()
@@ -6923,7 +6934,7 @@ def _tzsp_sniffer_loop():
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2 * 1024 * 1024)
             except Exception:
                 pass
             sock.bind(("0.0.0.0", TZSP_PORT))
@@ -6958,7 +6969,7 @@ def _netflow_collector_loop():
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2 * 1024 * 1024)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
             except Exception:
                 pass
             sock.bind(("0.0.0.0", NETFLOW_PORT))
@@ -7063,8 +7074,12 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
         lim = 100
 
     bucket_step = 60 if gran == "minute" else 3600
-    b_start = (start_ts // bucket_step) * bucket_step
-    b_end = (end_ts // bucket_step) * bucket_step
+    if gran == "minute":
+        b_start = (start_ts // bucket_step) * bucket_step
+        b_end = (end_ts // bucket_step) * bucket_step
+    else:
+        b_start = int(datetime.fromtimestamp(start_ts).replace(minute=0, second=0, microsecond=0).timestamp())
+        b_end = int(datetime.fromtimestamp(end_ts).replace(minute=0, second=0, microsecond=0).timestamp())
 
     table = "site_usage_minute" if gran == "minute" else "site_usage_hourly"
     ts_col = "min_ts" if gran == "minute" else "hour_ts"

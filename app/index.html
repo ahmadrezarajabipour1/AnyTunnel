@@ -138,7 +138,7 @@
 
   /* Bento Grids */
   .bento-2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .cards-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .cards-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
   @media (min-width: 840px) {
     .bento-2 { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); align-items: start; }
     .cards-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -341,56 +341,53 @@
     padding: 15px;
     display: flex; flex-direction: column; gap: 11px;
     min-width: 0;
-    contain: layout style;
-    transition: border-color 0.14s var(--ease);
   }
   .entity-card.is-active {
     border-color: rgba(16, 185, 129, 0.48);
-    box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.14), var(--shadow);
   }
   .entity-card.is-dirty { border-color: rgba(245, 158, 11, 0.65); }
   .entity-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; min-width: 0; }
   .entity-title { font-size: 15.5px; font-weight: 700; color: #fff; overflow-wrap: anywhere; }
   .entity-sub { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-  #devicesList.cards-grid { gap: 18px; }
+  #devicesList.cards-grid { gap: 12px; align-items: start; }
   #devicesList .entity-card {
-    border: 2px solid rgba(148, 163, 184, 0.34);
+    border: 1.5px solid rgba(148, 163, 184, 0.3);
     background: #0c1424;
     gap: 10px;
   }
   #devicesList .entity-card.is-active {
-    border-color: rgba(16, 185, 129, 0.62);
-    box-shadow: inset 0 3px 0 #10b981, var(--shadow);
+    border-color: rgba(16, 185, 129, 0.58);
   }
-  #devicesList .entity-card.is-selected,
-  #devicesList .entity-card:focus-within {
+  #devicesList .entity-card.is-expanded,
+  #devicesList .entity-card.is-selected {
     border-color: #38bdf8;
     background: #101c33;
-    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.38), 0 8px 22px rgba(2, 132, 199, 0.2);
   }
   @media (hover: hover) and (pointer: fine) {
     #devicesList .entity-card:hover { border-color: rgba(56, 189, 248, 0.68); }
   }
   #devicesList .entity-head {
-    background: rgba(30, 41, 59, 0.62);
-    margin: -15px -15px 2px;
-    padding: 13px 15px;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+    background: rgba(30, 41, 59, 0.55);
+    margin: -15px -15px 0;
+    padding: 12px 14px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
     border-radius: 14px 14px 0 0;
+    cursor: pointer;
+    align-items: center;
   }
   #devicesList .entity-card.is-active .entity-head {
     background: rgba(16, 185, 129, 0.1);
-    border-bottom-color: rgba(16, 185, 129, 0.28);
+    border-bottom-color: rgba(16, 185, 129, 0.24);
   }
-  #devicesList .entity-card.is-selected .entity-head,
-  #devicesList .entity-card:focus-within .entity-head {
+  #devicesList .entity-card.is-expanded .entity-head,
+  #devicesList .entity-card.is-selected .entity-head {
     background: rgba(14, 165, 233, 0.14);
-    border-bottom-color: rgba(56, 189, 248, 0.36);
+    border-bottom-color: rgba(56, 189, 248, 0.34);
   }
   #devicesList .entity-title {
-    font-size: 18.5px; font-weight: 800; color: #f8fafc; letter-spacing: -0.01em; line-height: 1.25;
+    font-size: 17.5px; font-weight: 800; color: #f8fafc; letter-spacing: -0.01em; line-height: 1.25;
   }
-  @media (min-width: 840px) { #devicesList .entity-title { font-size: 19.5px; } }
+  @media (min-width: 840px) { #devicesList .entity-title { font-size: 18.5px; } }
   #devicesList .stat-box,
   #devicesList .cand-box,
   #devicesList .seg {
@@ -398,7 +395,22 @@
     border-color: rgba(148, 163, 184, 0.14);
   }
   .dev-sel-badge { display: none; }
-  #devicesList .entity-card.is-selected .dev-sel-badge { display: inline-flex; }
+  #devicesList .entity-card.is-expanded .dev-sel-badge { display: inline-flex; }
+  .dev-summary-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    flex-wrap: wrap; cursor: pointer; min-width: 0;
+  }
+  .dev-chevron {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; border-radius: 8px; color: var(--muted);
+    background: rgba(148, 163, 184, 0.1); flex-shrink: 0;
+  }
+  #devicesList .entity-card.is-expanded .dev-chevron svg { transform: rotate(180deg); }
+  #devicesList .dev-body {
+    display: none; flex-direction: column; gap: 10px; padding-top: 4px;
+    border-top: 1px dashed rgba(148, 163, 184, 0.18);
+  }
+  #devicesList .entity-card.is-expanded .dev-body { display: flex; }
   .dev-state-wrap { min-width: 0; max-width: 100%; }
   .dev-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .cand-box {
@@ -794,6 +806,12 @@
     background: linear-gradient(180deg, #38bdf8, #0284c7);
   }
   .tl-lbl { font-size: 9.5px; color: var(--muted); white-space: nowrap; }
+  @media (max-width: 680px) {
+    .tl-chart { overflow-x: hidden; gap: 3px; padding: 12px 10px 6px; }
+    .tl-col { min-width: 0; flex: 1 1 0; }
+    .tl-lbl:not(.tl-lbl-mob) { display: none; }
+    .tl-lbl.tl-lbl-mob { font-size: 10px; line-height: 1.2; }
+  }
   .btn-xs { min-height: 30px; padding: 3px 9px; font-size: 11.5px; border-radius: 7px; }
   .btn-info { background: var(--accent-soft); border-color: rgba(14, 165, 233, 0.42); color: #38bdf8; }
   @media (hover: hover) and (pointer: fine) {
@@ -3598,6 +3616,8 @@ function syncCardAutoIsp(card) {
     }
   }
   syncPdropDisabled(pdropEl, mode === 'direct' || autoCfgActive);
+  const candWrapCard = card.querySelector('.dev-cand-wrap');
+  if (candWrapCard) candWrapCard.classList.toggle('hidden', !(mode === 'vpn' && autoCfgEl && autoCfgEl.checked));
 
   const prof = profEl ? profEl.value : 'default';
   const autoActive = (mode === 'vpn') && (autoEl.checked || autoCfgActive);
@@ -3662,6 +3682,7 @@ function syncDevModalAutoIsp() {
     }
   }
   syncPdropDisabled(pdropEl, mode === 'direct' || autoCfgActive);
+  if (candWrap) candWrap.classList.toggle('hidden', !(mode === 'vpn' && autoCfgEl && autoCfgEl.checked));
 
   const prof = profEl ? profEl.value : 'default';
   const autoActive = (mode === 'vpn') && (autoEl.checked || autoCfgActive);
@@ -3688,6 +3709,7 @@ function syncDevModalAutoIsp() {
 }
 
 let selectedDevName = '';
+const expandedDevNames = new Set();
 
 function setSelectedDeviceCard(card) {
   const list = document.getElementById('devicesList');
@@ -3758,105 +3780,114 @@ function renderDevices(devices) {
       : (bypassIran
           ? T('Local sites go direct; international traffic uses the tunnel.', 'سایت‌های ایرانی مستقیم (Direct) و غیرایرانی از Tunnel عبور می‌کنند.')
           : T('All traffic (local & international) routes through the tunnel.', 'کل ترافیک این دستگاه (ایرانی و غیرایرانی) از Tunnel عبور می‌کند.'));
+    const isExpanded = expandedDevNames.has(d.name);
+    const showCandNow = (d.mode === 'vpn') && isAutoCfg;
     return `
-      <article class="entity-card ${d.enabled ? 'is-active' : ''}${selectedDevName === d.name ? ' is-selected' : ''}" data-dev-idx="${idx}" data-dev-name="${nameEsc}" data-orig-mode="${esc(d.mode)}" data-orig-isp="${esc(d.isp)}" data-orig-prof="${esc(devProf)}" data-orig-en="${d.enabled ? '1' : '0'}" data-orig-autoisp="${isAutoIsp ? '1' : '0'}" data-orig-autocfg="${isAutoCfg ? '1' : '0'}" data-orig-bypassir="${bypassIran ? '1' : '0'}" data-orig-bw="${esc(bwLimit)}" data-orig-cands="${candsOrigEsc}">
-        <div class="entity-head">
+      <article class="entity-card ${d.enabled ? 'is-active' : ''}${selectedDevName === d.name ? ' is-selected' : ''}${isExpanded ? ' is-expanded' : ''}" data-dev-idx="${idx}" data-dev-name="${nameEsc}" data-orig-mode="${esc(d.mode)}" data-orig-isp="${esc(d.isp)}" data-orig-prof="${esc(devProf)}" data-orig-en="${d.enabled ? '1' : '0'}" data-orig-autoisp="${isAutoIsp ? '1' : '0'}" data-orig-autocfg="${isAutoCfg ? '1' : '0'}" data-orig-bypassir="${bypassIran ? '1' : '0'}" data-orig-bw="${esc(bwLimit)}" data-orig-cands="${candsOrigEsc}">
+        <div class="entity-head dev-toggle-area">
           <div style="min-width:0;flex:1">
             <div class="row wrap-row gap5">
               <div class="entity-title ltr">${nameEsc}</div>
               ${speedPillHtml}
-              <span class="badge b-info b-xs dev-sel-badge">${T('Selected', 'انتخاب‌شده')}</span>
+              <span class="badge b-info b-xs dev-sel-badge">${T('Open', 'باز')}</span>
             </div>
             <div class="entity-sub ltr num">${ipsDispEsc}</div>
           </div>
-          <label class="switch" title="${esc(T('Enable or disable device rule', 'فعال یا غیرفعال بودن قانون دستگاه'))}">
-            <input type="checkbox" class="dev-en" ${d.enabled ? 'checked' : ''} aria-label="${esc(T(`Enable rule for ${d.name}`, `فعال بودن رول ${d.name}`))}">
-            <span class="switch-track"></span>
-          </label>
+          <div class="row gap6" style="flex-shrink:0">
+            <label class="switch" title="${esc(T('Enable or disable device rule', 'فعال یا غیرفعال بودن قانون دستگاه'))}">
+              <input type="checkbox" class="dev-en" ${d.enabled ? 'checked' : ''} aria-label="${esc(T(`Enable rule for ${d.name}`, `فعال بودن رول ${d.name}`))}">
+              <span class="switch-track"></span>
+            </label>
+            <span class="dev-chevron" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </span>
+          </div>
         </div>
 
-        <div class="row between wrap-row">
+        <div class="dev-summary-row dev-toggle-area">
           <div class="dev-state-wrap">${stateBadge}</div>
           <span class="badge b-warn dev-dirty-badge hidden">${T('Unsaved changes', 'تغییر اعمال‌نشده')}</span>
         </div>
 
-        <div class="seg" role="group" aria-label="${esc(T('Connection mode', 'انتخاب نوع اتصال'))}">
-          <button type="button" class="dev-seg-btn ${d.mode === 'vpn' ? 'active-vpn' : ''}" data-setmode="vpn">${T('VPN', 'با VPN')}</button>
-          <button type="button" class="dev-seg-btn ${d.mode === 'direct' ? 'active-dir' : ''}" data-setmode="direct">${T('Direct', 'مستقیم')}</button>
-        </div>
-        <input type="hidden" class="dev-mode" value="${esc(d.mode)}">
+        <div class="dev-body">
+          <div class="seg" role="group" aria-label="${esc(T('Connection mode', 'انتخاب نوع اتصال'))}">
+            <button type="button" class="dev-seg-btn ${d.mode === 'vpn' ? 'active-vpn' : ''}" data-setmode="vpn">${T('VPN', 'با VPN')}</button>
+            <button type="button" class="dev-seg-btn ${d.mode === 'direct' ? 'active-dir' : ''}" data-setmode="direct">${T('Direct', 'مستقیم')}</button>
+          </div>
+          <input type="hidden" class="dev-mode" value="${esc(d.mode)}">
 
-        <div class="grid2">
+          <div class="grid2">
+            <div>
+              <label class="stat-label">${T('ISP', 'سرویس‌دهنده (ISP)')}</label>
+              <select class="dev-isp" ${isAutoIsp ? 'disabled' : ''} aria-label="${esc(T(`Select ISP for ${d.name}`, `انتخاب ISP برای ${d.name}`))}">
+                ${buildDeviceIspOptionsHtml(d.isp)}
+              </select>
+            </div>
+            <div>
+              <label class="stat-label">${T('V2Ray Tunnel', 'تونل V2Ray')}</label>
+              ${pdropHtml}
+            </div>
+          </div>
+
           <div>
-            <label class="stat-label">${T('ISP', 'سرویس‌دهنده (ISP)')}</label>
-            <select class="dev-isp" ${isAutoIsp ? 'disabled' : ''} aria-label="${esc(T(`Select ISP for ${d.name}`, `انتخاب ISP برای ${d.name}`))}">
-              ${buildDeviceIspOptionsHtml(d.isp)}
+            <label class="stat-label">${T('Max Internet Bandwidth', 'حداکثر پهنای باند اینترنت')}</label>
+            <select class="dev-bw" aria-label="${esc(T(`Max internet bandwidth for ${d.name}`, `حداکثر پهنای باند اینترنت برای ${d.name}`))}">
+              ${buildDeviceBwOptionsHtml(bwLimit)}
             </select>
           </div>
-          <div>
-            <label class="stat-label">${T('V2Ray Tunnel', 'تونل V2Ray')}</label>
-            ${pdropHtml}
-          </div>
-        </div>
 
-        <div>
-          <label class="stat-label">${T('Max Internet Bandwidth', 'حداکثر پهنای باند اینترنت')}</label>
-          <select class="dev-bw" aria-label="${esc(T(`Max internet bandwidth for ${d.name}`, `حداکثر پهنای باند اینترنت برای ${d.name}`))}">
-            ${buildDeviceBwOptionsHtml(bwLimit)}
-          </select>
-        </div>
-
-        <div class="stat-box row between m0" style="padding:7px 10px">
-          <div style="min-width:0">
-            <div class="fs12 fw700">${T('Auto-Switch Best ISP', 'سوییچ خودکار بهترین ISP')}</div>
-            <div class="stat-label m0 dev-auto-hint">${esc(autoHintTxt)}</div>
-          </div>
-          <label class="switch" title="${esc(T('Auto-select highest-scoring ISP for this tunnel', 'انتخاب خودکار بهترین ISP تست‌شده برای این تونل'))}">
-            <input type="checkbox" class="dev-auto-isp" data-user-auto="${(isAutoIsp && !(isAutoCfg && cands.length > 0)) ? '1' : '0'}" ${isAutoIsp || (isAutoCfg && cands.length > 0) ? 'checked' : ''} ${(d.mode === 'direct' || (isAutoCfg && cands.length > 0)) ? 'disabled' : ''} aria-label="${esc(T(`Auto-switch ISP for ${d.name}`, `سوییچ خودکار ISP برای ${d.name}`))}">
-            <span class="switch-track"></span>
-          </label>
-        </div>
-
-        <div class="cand-box">
-          <div class="row between">
+          <div class="stat-box row between m0" style="padding:7px 10px">
             <div style="min-width:0">
-              <div class="row wrap-row gap5">
-                <span class="fs12 fw700">${T('Auto-Switch Best Tunnel + ISP', 'سوییچ روی بهترین تونل + ISP')}</span>
-                <span class="badge b-mute b-xs num" data-dev-cand-cnt>${T(`${cands.length} selected`, `${cands.length} انتخاب`)}</span>
-              </div>
-              <div class="stat-label m0 dev-autocfg-hint">${esc(autoCfgHintTxt)}</div>
+              <div class="fs12 fw700">${T('Auto-Switch Best ISP', 'سوییچ خودکار بهترین ISP')}</div>
+              <div class="stat-label m0 dev-auto-hint">${esc(autoHintTxt)}</div>
             </div>
-            <label class="switch" title="${esc(T('Auto-select best tunnel and ISP among checked candidates', 'انتخاب خودکار بهترین تونل و بهترین ISP بین گزینه‌های تیک‌خورده'))}">
-              <input type="checkbox" class="dev-auto-cfg" ${isAutoCfg ? 'checked' : ''} ${d.mode === 'direct' ? 'disabled' : ''} aria-label="${esc(T(`Auto-switch best tunnel for ${d.name}`, `سوییچ خودکار بهترین تونل برای ${d.name}`))}">
+            <label class="switch" title="${esc(T('Auto-select highest-scoring ISP for this tunnel', 'انتخاب خودکار بهترین ISP تست‌شده برای این تونل'))}">
+              <input type="checkbox" class="dev-auto-isp" data-user-auto="${(isAutoIsp && !(isAutoCfg && cands.length > 0)) ? '1' : '0'}" ${isAutoIsp || (isAutoCfg && cands.length > 0) ? 'checked' : ''} ${(d.mode === 'direct' || (isAutoCfg && cands.length > 0)) ? 'disabled' : ''} aria-label="${esc(T(`Auto-switch ISP for ${d.name}`, `سوییچ خودکار ISP برای ${d.name}`))}">
               <span class="switch-track"></span>
             </label>
           </div>
-          ${candGridHtml}
-        </div>
 
-        <div class="stat-box row between m0" style="padding:7px 10px">
-          <div style="min-width:0">
-            <div class="fs12 fw700">${T('Direct Local Sites (Bypass Tunnel)', 'سایت‌های ایرانی مستقیم (بدون Tunnel)')}</div>
-            <div class="stat-label m0 dev-bypass-hint">${esc(bypassHintTxt)}</div>
+          <div class="cand-box">
+            <div class="row between">
+              <div style="min-width:0">
+                <div class="row wrap-row gap5">
+                  <span class="fs12 fw700">${T('Auto-Switch Best Tunnel + ISP', 'سوییچ روی بهترین تونل + ISP')}</span>
+                  <span class="badge b-mute b-xs num" data-dev-cand-cnt>${T(`${cands.length} selected`, `${cands.length} انتخاب`)}</span>
+                </div>
+                <div class="stat-label m0 dev-autocfg-hint">${esc(autoCfgHintTxt)}</div>
+              </div>
+              <label class="switch" title="${esc(T('Auto-select best tunnel and ISP among checked candidates', 'انتخاب خودکار بهترین تونل و بهترین ISP بین گزینه‌های تیک‌خورده'))}">
+                <input type="checkbox" class="dev-auto-cfg" ${isAutoCfg ? 'checked' : ''} ${d.mode === 'direct' ? 'disabled' : ''} aria-label="${esc(T(`Auto-switch best tunnel for ${d.name}`, `سوییچ خودکار بهترین تونل برای ${d.name}`))}">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            <div class="dev-cand-wrap${showCandNow ? '' : ' hidden'}">${candGridHtml}</div>
           </div>
-          <label class="switch" title="${esc(T('Bypass tunnel for local sites; disable to tunnel 100% of traffic', 'در صورت فعال بودن، سایت‌های ایرانی مستقیم و غیرایرانی از Tunnel عبور می‌کنند؛ در غیر این صورت کل ترافیک از Tunnel می‌گذرد'))}">
-            <input type="checkbox" class="dev-bypass-ir" ${bypassIran ? 'checked' : ''} ${d.mode === 'direct' ? 'disabled' : ''} aria-label="${esc(T(`Direct local sites for ${d.name}`, `سایت‌های ایرانی مستقیم برای ${d.name}`))}">
-            <span class="switch-track"></span>
-          </label>
-        </div>
 
-        <div class="dev-actions">
-          <button class="btn-primary btn-sm flex1 dev-apply-btn" data-devact="apply" data-ip="${ipEsc}" data-ips="${ipsValEsc}" data-name="${nameEsc}">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-            ${T('Apply', 'اعمال تغییرات')}
-          </button>
-          <button class="btn-sm" data-devact="edit" data-ip="${ipEsc}" data-ips="${ipsValEsc}" aria-label="${esc(T(`Edit ${d.name}`, `ویرایش ${d.name}`))}">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-            ${T('Edit', 'ویرایش')}
-          </button>
-          <button class="btn-err btn-sm" data-devact="del" data-ip="${ipEsc}" data-ips="${ipsValEsc}" data-name="${nameEsc}" title="${esc(T('Delete rule', 'حذف رول'))}" aria-label="${esc(T(`Delete ${d.name}`, `حذف ${d.name}`))}">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-          </button>
+          <div class="stat-box row between m0" style="padding:7px 10px">
+            <div style="min-width:0">
+              <div class="fs12 fw700">${T('Direct Local Sites (Bypass Tunnel)', 'سایت‌های ایرانی مستقیم (بدون Tunnel)')}</div>
+              <div class="stat-label m0 dev-bypass-hint">${esc(bypassHintTxt)}</div>
+            </div>
+            <label class="switch" title="${esc(T('Bypass tunnel for local sites; disable to tunnel 100% of traffic', 'در صورت فعال بودن، سایت‌های ایرانی مستقیم و غیرایرانی از Tunnel عبور می‌کنند؛ در غیر این صورت کل ترافیک از Tunnel می‌گذرد'))}">
+              <input type="checkbox" class="dev-bypass-ir" ${bypassIran ? 'checked' : ''} ${d.mode === 'direct' ? 'disabled' : ''} aria-label="${esc(T(`Direct local sites for ${d.name}`, `سایت‌های ایرانی مستقیم برای ${d.name}`))}">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+
+          <div class="dev-actions">
+            <button class="btn-primary btn-sm flex1 dev-apply-btn" data-devact="apply" data-ip="${ipEsc}" data-ips="${ipsValEsc}" data-name="${nameEsc}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              ${T('Apply', 'اعمال تغییرات')}
+            </button>
+            <button class="btn-sm" data-devact="edit" data-ip="${ipEsc}" data-ips="${ipsValEsc}" aria-label="${esc(T(`Edit ${d.name}`, `ویرایش ${d.name}`))}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              ${T('Edit', 'ویرایش')}
+            </button>
+            <button class="btn-err btn-sm" data-devact="del" data-ip="${ipEsc}" data-ips="${ipsValEsc}" data-name="${nameEsc}" title="${esc(T('Delete rule', 'حذف رول'))}" aria-label="${esc(T(`Delete ${d.name}`, `حذف ${d.name}`))}">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+            </button>
+          </div>
         </div>
       </article>
     `;
@@ -6021,10 +6052,11 @@ function renderStatsTab(d) {
     tlEl.innerHTML = tl.map((b, idx) => {
       const hPct = b.dev_bytes > 0 ? Math.max(6, Math.round((b.dev_bytes / tlMax) * 100)) : 3;
       const showLbl = (tl.length <= 14) || (idx % 3 === 0) || (idx === tl.length - 1);
+      const showMob = (tl.length <= 7) || (idx === 0) || (idx === tl.length - 1) || ((idx % 3 === 0) && (tl.length - 1 - idx >= 2));
       return `
         <div class="tl-col" title="${esc(b.label)} — ${T('Total:', 'کل:')} ${formatBytes(b.dev_bytes)} | VPN: ${formatBytes(b.vpn_bytes)}">
           <div class="tl-bar" style="height:${hPct}%;opacity:${b.dev_bytes > 0 ? 1 : 0.28}"></div>
-          <span class="tl-lbl num ltr">${showLbl ? esc(b.label) : ''}</span>
+          <span class="tl-lbl num ltr${showMob ? ' tl-lbl-mob' : ''}">${showLbl ? esc(b.label) : ''}</span>
         </div>
       `;
     }).join('');
@@ -8177,18 +8209,14 @@ document.getElementById('devAutoCfgInput').addEventListener('change', syncDevMod
 document.getElementById('devBypassIranInput').addEventListener('change', syncDevModalAutoIsp);
 document.getElementById('devModalCandWrap').addEventListener('change', syncDevModalAutoIsp);
 
-document.getElementById('devicesList').addEventListener('pointerdown', e => {
-  const card = e.target.closest('.entity-card');
-  if (card) setSelectedDeviceCard(card);
-});
-document.getElementById('devicesList').addEventListener('focusin', e => {
-  const card = e.target.closest('.entity-card');
-  if (card) setSelectedDeviceCard(card);
-});
 document.getElementById('devicesList').addEventListener('change', e => {
   if (e.target.classList && e.target.classList.contains('pdrop-search')) return;
   const card = e.target.closest('.entity-card');
   if (!card) return;
+  if (e.target.classList && e.target.classList.contains('dev-en') && !card.classList.contains('is-expanded')) {
+    card.classList.add('is-expanded');
+    if (card.dataset.devName) expandedDevNames.add(card.dataset.devName);
+  }
   if (e.target.classList && e.target.classList.contains('dev-auto-isp')) {
     e.target.dataset.userAuto = e.target.checked ? '1' : '0';
   }
@@ -8198,6 +8226,21 @@ document.getElementById('devicesList').addEventListener('change', e => {
   updateCardDirtyState(card);
 });
 document.getElementById('devicesList').addEventListener('click', async e => {
+  const toggleHit = e.target.closest('.dev-toggle-area');
+  if (toggleHit && !e.target.closest('label.switch, .dev-body, button, input, select, a')) {
+    const card = toggleHit.closest('.entity-card');
+    if (card) {
+      const dn = card.dataset.devName || '';
+      const open = !card.classList.contains('is-expanded');
+      card.classList.toggle('is-expanded', open);
+      if (dn) {
+        if (open) expandedDevNames.add(dn);
+        else expandedDevNames.delete(dn);
+      }
+      setSelectedDeviceCard(open ? card : null);
+    }
+    return;
+  }
   const segBtn = e.target.closest('button[data-setmode]');
   if (segBtn) {
     const card = segBtn.closest('.entity-card');
