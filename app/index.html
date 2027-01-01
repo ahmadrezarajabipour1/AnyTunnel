@@ -438,6 +438,39 @@
   .profile-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
   .profile-actions button { padding: 7px 10px; font-size: 12.5px; }
   .profile-actions .span2 { grid-column: span 2; }
+  #profilesList.cards-grid { gap: 12px; align-items: start; }
+  #profilesList .entity-card { gap: 0; }
+  #profilesList .entity-head {
+    margin: -15px; padding: 12px 14px; border-radius: 15px; cursor: pointer; align-items: center;
+    background: rgba(30, 41, 59, 0.35); border-bottom: 1px solid transparent;
+  }
+  #profilesList .entity-card.is-active .entity-head { background: rgba(16, 185, 129, 0.09); }
+  #profilesList .entity-card.is-expanded { border-color: #38bdf8; background: #101c33; }
+  #profilesList .entity-card.is-expanded .entity-head {
+    margin: -15px -15px 10px; border-radius: 15px 15px 0 0;
+    border-bottom-color: rgba(56, 189, 248, 0.28);
+    background: rgba(14, 165, 233, 0.12);
+  }
+  #profilesList .prof-chevron, .mx-rank-chevron {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; border-radius: 8px; color: var(--muted);
+    background: rgba(148, 163, 184, 0.1); flex-shrink: 0;
+  }
+  #profilesList .entity-card.is-expanded .prof-chevron svg,
+  .mx-rank-toggle.is-expanded .mx-rank-chevron svg { transform: rotate(180deg); }
+  #profilesList .prof-body { display: none; flex-direction: column; gap: 10px; }
+  #profilesList .entity-card.is-expanded .prof-body { display: flex; }
+  .mx-rank-toggle {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+    padding: 9px 12px; border-radius: 10px; cursor: pointer; user-select: none;
+    background: #090e17; border: 1px solid var(--border-strong); color: var(--text-2);
+    font-size: 12.5px; font-weight: 700; min-height: 40px; text-align: start;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .mx-rank-toggle:hover { border-color: rgba(56, 189, 248, 0.5); color: var(--text); }
+  }
+  .mx-rank-toggle.is-expanded { border-color: rgba(56, 189, 248, 0.48); background: rgba(14, 165, 233, 0.08); color: var(--text); }
+  .mx-rank-drawer { display: flex; flex-direction: column; gap: 6px; padding-top: 2px; }
   .test-res {
     background: #090e17; border: 1px solid var(--border); border-radius: var(--radius-sm);
     padding: 9px 11px; font-size: 12px;
@@ -2414,6 +2447,8 @@ let siteSortBy = 'total_bytes';
 let siteSortDir = 'desc';
 const siteSelectedApps = new Set();
 let siteAppOptionsCache = [];
+let mxRankExpanded = false;
+const expandedProfNames = new Set();
 let liveRatesCache = {devices: {}, profiles: {}, isps: {}, total_bps: 0};
 let statsLiveTimer = null;
 let ispTestCache = {};
@@ -4767,7 +4802,21 @@ function renderMatrix(items) {
       `</div>` +
       `</div>`;
   }
-  sumHtml += summaryRows.join('');
+  if (summaryRows.length) {
+    sumHtml += `
+      <button type="button" id="mxRankToggle" class="mx-rank-toggle${mxRankExpanded ? ' is-expanded' : ''}" aria-expanded="${mxRankExpanded ? 'true' : 'false'}">
+        <span class="row gap8">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span>${T('Tunnel Ranking', 'رتبه‌بندی تونل‌ها')}</span>
+          <span class="badge b-mute b-xs num">${summaryRows.length}</span>
+        </span>
+        <span class="mx-rank-chevron" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </span>
+      </button>
+      <div id="mxRankDrawer" class="mx-rank-drawer${mxRankExpanded ? '' : ' hidden'}">${summaryRows.join('')}</div>
+    `;
+  }
   sumEl.innerHTML = sumHtml;
 
   wrap.innerHTML = `
@@ -4823,36 +4872,48 @@ function renderProfiles(items) {
       testHtml = `<div class="test-res"><span class="muted fs13">${T('Check active exit details:', 'برای بررسی کامل اتصال فعلی:')}</span> ${renderWhoerLink()}</div>`;
     }
     const fn = esc(p.filename);
+    const isExp = expandedProfNames.has(p.filename);
+    const quickSpd = (t && t.loading)
+      ? `<span class="badge b-warn b-xs">${T('Testing…', 'تست…')}</span>`
+      : ((t && t.tunnel_ok && t.speed_mbps != null)
+          ? `<span class="badge b-info b-xs ltr num">${esc(t.speed_mbps)} Mbps</span>`
+          : (t && !t.loading && !t.tunnel_ok ? `<span class="badge b-err b-xs">${T('Failed', 'ناموفق')}</span>` : ''));
     return `
-      <article class="entity-card ${p.active ? 'is-active' : ''}">
-        <div class="entity-head">
-          <div>
+      <article class="entity-card ${p.active ? 'is-active' : ''}${isExp ? ' is-expanded' : ''}" data-prof-fn="${fn}">
+        <div class="entity-head prof-toggle-area">
+          <div style="min-width:0;flex:1">
             <div class="entity-title ltr">${esc(p.name)}</div>
             <div class="entity-sub ltr num">${esc(p.address)}:${esc(p.port)} · ${esc(p.network)}/${esc(p.security)}</div>
           </div>
-          <div class="row gap5">
+          <div class="row gap5 wrap-row" style="flex-shrink:0;justify-content:flex-end">
             ${p.active ? `<span class="badge b-ok">${T('Active', 'فعال')}</span>` : ''}
+            ${quickSpd}
             <span class="badge b-info ltr">${esc(p.protocol)}</span>
+            <span class="prof-chevron" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </span>
           </div>
         </div>
-        ${p.remarks ? `<div class="stat-label ltr m0 anywhere">${esc(p.remarks)}</div>` : ''}
-        ${testHtml}
-        <div class="profile-actions">
-          <button class="${p.active ? 'btn-ok' : 'btn-primary'} btn-sm" data-act="apply" data-fn="${fn}">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-            ${p.active ? T('Re-apply', 'اعمال مجدد') : T('Activate', 'فعال‌سازی')}
-          </button>
-          <button class="btn-sm" data-act="test" data-fn="${fn}" ${t && t.loading ? 'disabled' : ''}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-            ${T(`Test ${MATRIX_ISPS.length} ISPs`, `تست ${MATRIX_ISPS.length} ISP`)}
-          </button>
-          <button class="btn-sm" data-act="edit" data-fn="${fn}">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-            ${T('Edit', 'ویرایش')}
-          </button>
-          <div class="row gap5">
-            <button class="btn-sm flex1" data-act="rename" data-fn="${fn}">${T('Rename', 'تغییر نام')}</button>
-            ${!p.active ? `<button class="btn-sm btn-err" data-act="delete" data-fn="${fn}" title="${esc(T('Delete tunnel', 'حذف تونل'))}" aria-label="${esc(T(`Delete ${p.name}`, `حذف ${p.name}`))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>` : ''}
+        <div class="prof-body">
+          ${p.remarks ? `<div class="stat-label ltr m0 anywhere">${esc(p.remarks)}</div>` : ''}
+          ${testHtml}
+          <div class="profile-actions">
+            <button class="${p.active ? 'btn-ok' : 'btn-primary'} btn-sm" data-act="apply" data-fn="${fn}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              ${p.active ? T('Re-apply', 'اعمال مجدد') : T('Activate', 'فعال‌سازی')}
+            </button>
+            <button class="btn-sm" data-act="test" data-fn="${fn}" ${t && t.loading ? 'disabled' : ''}>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              ${T(`Test ${MATRIX_ISPS.length} ISPs`, `تست ${MATRIX_ISPS.length} ISP`)}
+            </button>
+            <button class="btn-sm" data-act="edit" data-fn="${fn}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              ${T('Edit', 'ویرایش')}
+            </button>
+            <div class="row gap5">
+              <button class="btn-sm flex1" data-act="rename" data-fn="${fn}">${T('Rename', 'تغییر نام')}</button>
+              ${!p.active ? `<button class="btn-sm btn-err" data-act="delete" data-fn="${fn}" title="${esc(T('Delete tunnel', 'حذف تونل'))}" aria-label="${esc(T(`Delete ${p.name}`, `حذف ${p.name}`))}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>` : ''}
+            </div>
           </div>
         </div>
       </article>
@@ -7757,6 +7818,15 @@ document.getElementById('btnStopMatrix').addEventListener('click', () => {
   document.getElementById('btnStopMatrix').textContent = T('Stopping…', 'در حال توقف…');
 });
 document.getElementById('matrixSummary').addEventListener('click', e => {
+  const rankBtn = e.target.closest('#mxRankToggle');
+  if (rankBtn) {
+    mxRankExpanded = !mxRankExpanded;
+    rankBtn.classList.toggle('is-expanded', mxRankExpanded);
+    rankBtn.setAttribute('aria-expanded', mxRankExpanded ? 'true' : 'false');
+    const drw = document.getElementById('mxRankDrawer');
+    if (drw) drw.classList.toggle('hidden', !mxRankExpanded);
+    return;
+  }
   const delBtn = e.target.closest('button[data-mxdel]');
   if (delBtn) {
     deleteProfile(delBtn.dataset.mxdel);
@@ -8560,6 +8630,20 @@ document.getElementById('deskNav').addEventListener('click', e => {
 });
 
 document.getElementById('profilesList').addEventListener('click', e => {
+  const tog = e.target.closest('.prof-toggle-area');
+  if (tog && !e.target.closest('.prof-body, button, a, input, select')) {
+    const card = tog.closest('.entity-card');
+    if (card) {
+      const fn = card.dataset.profFn || '';
+      const open = !card.classList.contains('is-expanded');
+      card.classList.toggle('is-expanded', open);
+      if (fn) {
+        if (open) expandedProfNames.add(fn);
+        else expandedProfNames.delete(fn);
+      }
+    }
+    return;
+  }
   const btn = e.target.closest('button[data-act]');
   if (!btn) return;
   const act = btn.dataset.act;
