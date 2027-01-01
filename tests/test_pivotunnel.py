@@ -1174,6 +1174,75 @@ class PivoTunnelTests(unittest.TestCase):
             if orig_skip is not None:
                 os.environ["PIVOTUNNEL_SKIP_NETFLOW_SETUP"] = orig_skip
 
+    def test_ip_company_lookup_cache_and_app_classification(self):
+        import time
+
+        srv = self.srv
+        self.assertEqual(srv._parse_ipinfo_org("AS62041 Telegram Messenger Inc"), ("Telegram Messenger Inc", "AS62041"))
+        self.assertEqual(srv._classify_site_service("robinfrontend-pa.googleapis.com")[0], "Google Gemini")
+        self.assertEqual(srv._classify_site_service("encrypted-tbn0.gstatic.com")[0], "Google Images")
+        self.assertEqual(srv._classify_site_service("optimizationguide-pa.googleapis.com")[0], "Google Chrome")
+        self.assertEqual(srv._classify_site_service("daily-cloudcode-pa.googleapis.com")[0], "Google Cloud Code")
+        self.assertEqual(srv._classify_site_service("149.154.167.92", company="Telegram Messenger Inc", asn="AS62041")[0], "Telegram")
+        self.assertEqual(srv._classify_site_service("198.51.100.77", company="Hetzner Online GmbH")[0], "Hetzner Online GmbH")
+
+        orig_db = srv.STATS_DB_FILE
+        orig_skip = os.environ.get("PIVOTUNNEL_SKIP_RDNS")
+        orig_fetch = srv._fetch_ip_company_info
+        os.environ.pop("PIVOTUNNEL_SKIP_RDNS", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                srv.STATS_DB_FILE = os.path.join(tmpdir, "stats.db")
+                with srv._stats_lock:
+                    srv._pending_site_hourly.clear()
+                    srv._pending_site_minute.clear()
+                    srv._ip_company_mem.clear()
+                    srv._dev_ip_name_map["192.168.10.50"] = "Macbook M3"
+
+                now_ts = time.time()
+                srv._ingest_netflow_records([
+                    ("149.154.167.92", 443, "192.168.10.50", 51001, 6, 1500000),
+                    ("142.251.150.1", 443, "192.168.10.50", 51002, 6, 3900000),
+                ], now_ts=now_ts)
+                srv._record_domain_hint("192.168.10.50", "142.251.150.1", "robinfrontend-pa.googleapis.com", now_ts=now_ts, client_port=51002, proto=6)
+                srv._ingest_netflow_records([
+                    ("142.251.150.1", 443, "192.168.10.50", 51002, 6, 100000),
+                ], now_ts=now_ts)
+                with srv._stats_lock:
+                    srv._stats_flush_pending_locked()
+
+                # Mock ipinfo/ipwho.is lookup for 149.154.167.92 and verify persistence in SQLite ip_intel_cache
+                fetch_calls = []
+                def fake_fetch(ip_s):
+                    fetch_calls.append(ip_s)
+                    if ip_s == "149.154.167.92":
+                        return ("Telegram Messenger Inc", "AS62041", "NL", "")
+                    return ("Google LLC", "AS15169", "US", "")
+                srv._fetch_ip_company_info = fake_fetch
+
+                res = srv.get_device_sites_stats(device="Macbook M3", range_key="1h")
+                by_site = {r["site"]: r for r in res["sites"]}
+                self.assertEqual(by_site["149.154.167.92"]["company"], "Telegram Messenger Inc")
+                self.assertEqual(by_site["149.154.167.92"]["country"], "NL")
+                self.assertEqual(by_site["149.154.167.92"]["app"], "Telegram")
+                self.assertEqual(by_site["robinfrontend-pa.googleapis.com"]["app"], "Google Gemini")
+                self.assertIn("149.154.167.92", fetch_calls)
+
+                # Clear in-memory cache and re-query: must read from SQLite ip_intel_cache without calling _fetch_ip_company_info again
+                fetch_calls.clear()
+                with srv._stats_lock:
+                    srv._ip_company_mem.clear()
+                res2 = srv.get_device_sites_stats(device="Macbook M3", range_key="1h", query="telegram")
+                self.assertEqual([r["site"] for r in res2["sites"]], ["149.154.167.92"])
+                self.assertEqual(fetch_calls, [])
+        finally:
+            srv._fetch_ip_company_info = orig_fetch
+            srv.STATS_DB_FILE = orig_db
+            if orig_skip is None:
+                os.environ.pop("PIVOTUNNEL_SKIP_RDNS", None)
+            else:
+                os.environ["PIVOTUNNEL_SKIP_RDNS"] = orig_skip
+
 
 if __name__ == "__main__":
     unittest.main()

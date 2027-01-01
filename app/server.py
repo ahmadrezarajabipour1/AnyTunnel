@@ -5231,6 +5231,14 @@ def _ensure_stats_schema(conn):
             rx_bytes INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (hour_ts, dev_name, profile_name)
         );
+        CREATE TABLE IF NOT EXISTS ip_intel_cache (
+            ip TEXT PRIMARY KEY,
+            company TEXT NOT NULL DEFAULT '',
+            asn TEXT NOT NULL DEFAULT '',
+            country TEXT NOT NULL DEFAULT '',
+            rdns TEXT NOT NULL DEFAULT '',
+            updated_at INTEGER NOT NULL
+        );
         """
     )
 
@@ -6664,52 +6672,383 @@ def _record_domain_hint(client_ip, remote_ip, host, now_ts=None, client_port=0, 
         _ip_domain_map[remote_ip] = (norm, ts)
 
 
-def _rdns_lookup_worker(ip_str):
-    ptr_norm = ""
-    org_lbl = ""
+_ip_company_executor = concurrent.futures.ThreadPoolExecutor(max_workers=6, thread_name_prefix="ipinfo")
+_ip_company_inflight = set()
+_ip_company_mem = {}  # ip -> (company, asn, country, rdns, ts)
+
+_EXACT_SERVICE_RULES = {
+    "robinfrontend-pa.googleapis.com": ("Google Gemini", "Gemini AI Assistant Backend"),
+    "gemini.google.com": ("Google Gemini", "Gemini AI Web App"),
+    "bard.google.com": ("Google Gemini", "Gemini AI Service"),
+    "aistudio.google.com": ("Google AI Studio", "Gemini Developer Studio"),
+    "generativelanguage.googleapis.com": ("Google Gemini API", "Generative AI API"),
+    "daily-cloudcode-pa.googleapis.com": ("Google Cloud Code", "Gemini Code Assist / IDE AI"),
+    "cloudcode-pa.googleapis.com": ("Google Cloud Code", "Gemini Code Assist / IDE AI"),
+    "optimizationguide-pa.googleapis.com": ("Google Chrome", "Browser Optimization & AI Models"),
+    "safebrowsing.googleapis.com": ("Google Chrome", "Safe Browsing Security Check"),
+    "update.googleapis.com": ("Google Chrome / Apps", "Google Software Update"),
+    "clients2.google.com": ("Google Chrome", "Chrome Extensions & Sync"),
+    "clients4.google.com": ("Google Chrome", "Chrome Sync & Telemetry"),
+    "connectivitycheck.gstatic.com": ("Connectivity Check", "Android / Chrome Captive Portal Check"),
+    "captive.apple.com": ("Connectivity Check", "Apple Captive Portal Check"),
+    "www.msftconnecttest.com": ("Connectivity Check", "Windows Network Connectivity Check"),
+    "detectportal.firefox.com": ("Connectivity Check", "Firefox Captive Portal Check"),
+    "mtalk.google.com": ("Google Push (FCM)", "Android / Chrome Push Notifications"),
+    "fcm.googleapis.com": ("Google Firebase (FCM)", "App Push Notifications"),
+    "firebaseinstallations.googleapis.com": ("Google Firebase", "Mobile App Telemetry & Auth"),
+    "firebaselogging-pa.googleapis.com": ("Google Firebase", "App Analytics & Logging"),
+    "play.googleapis.com": ("Google Play Store", "Android App Store API"),
+    "play-fe.googleapis.com": ("Google Play Store", "Android App Store Frontend"),
+    "android.clients.google.com": ("Google Play / Android", "Android Account & App Store"),
+    "youtubei.googleapis.com": ("YouTube", "YouTube App API"),
+    "people-pa.googleapis.com": ("Google Contacts", "Google Account & Contacts API"),
+    "drivefrontend-pa.googleapis.com": ("Google Drive", "Google Drive Web / App Backend"),
+    "ogs.google.com": ("Google Account", "Google Top-Bar / Account Switcher"),
+    "accounts.google.com": ("Google Account", "Google Sign-In / Auth"),
+    "oauth2.googleapis.com": ("Google Auth", "OAuth2 Token Exchange"),
+    "translate.googleapis.com": ("Google Translate", "Translation API"),
+    "ipinfo.io": ("IP Check", "Public IP & ASN Lookup"),
+    "api.ipify.org": ("IP Check", "Public IP Echo Probe"),
+    "api4.ipify.org": ("IP Check", "Public IPv4 Echo Probe"),
+    "ipv4.icanhazip.com": ("IP Check", "Public IPv4 Echo Probe"),
+    "icanhazip.com": ("IP Check", "Public IP Echo Probe"),
+    "checkip.amazonaws.com": ("IP Check", "AWS Public IP Echo Probe"),
+    "ifconfig.me": ("IP Check", "Public IP Echo Probe"),
+    "ip-api.com": ("IP Check", "Public IP Geolocation API"),
+    "scamalytics.com": ("Scamalytics", "IP Fraud Score Lookup"),
+    "api.abuseipdb.com": ("AbuseIPDB", "IP Reputation API"),
+    "api.anthropic.com": ("Claude AI", "Anthropic Claude API"),
+    "claude.ai": ("Claude AI", "Anthropic Claude Web / App"),
+    "api.openai.com": ("ChatGPT / OpenAI", "OpenAI API"),
+    "chatgpt.com": ("ChatGPT", "OpenAI ChatGPT Web / App"),
+    "github.com": ("GitHub", "Code Hosting & Git"),
+    "api.github.com": ("GitHub", "GitHub REST / GraphQL API"),
+    "files.pythonhosted.org": ("Python (PyPI)", "Python Package Downloads"),
+    "pypi.org": ("Python (PyPI)", "Python Package Index"),
+    "registry.npmjs.org": ("Node.js (npm)", "JavaScript Package Registry"),
+    "gs-loc.apple.com": ("Apple Location", "macOS / iOS Wi-Fi Location Service"),
+    "mesu.apple.com": ("Apple Updates", "iOS / macOS Update Catalog"),
+    "swcdn.apple.com": ("Apple Updates", "macOS Software Update CDN"),
+    "push.apple.com": ("Apple Push (APNs)", "iOS / macOS Push Notifications"),
+    "courier.push.apple.com": ("Apple Push (APNs)", "iOS / macOS Push Notifications"),
+    "mask.icloud.com": ("Apple iCloud", "iCloud Private Relay"),
+    "gsa.apple.com": ("Apple ID", "Apple Authentication Service"),
+    "idmsa.apple.com": ("Apple ID", "Apple Sign-In Service"),
+    "v10.events.data.microsoft.com": ("Windows Telemetry", "Windows Diagnostic Events"),
+    "oneclient.sfx.ms": ("Microsoft OneDrive", "OneDrive Sync Client"),
+    "login.microsoftonline.com": ("Microsoft Account", "Microsoft Entra / 365 Sign-In"),
+    "login.live.com": ("Microsoft Account", "Microsoft Live Sign-In"),
+    "edge.microsoft.com": ("Microsoft Edge", "Browser Sync & Extensions"),
+    "statsig.anthropic.com": ("Claude AI", "Anthropic Feature Flags / Telemetry"),
+}
+
+_SUFFIX_SERVICE_RULES = (
+    (".googlevideo.com", ("YouTube", "YouTube Video Streaming CDN")),
+    (".ytimg.com", ("YouTube", "YouTube Thumbnails & Assets")),
+    (".ggpht.com", ("YouTube / Google Media", "Channel Avatars & Thumbnails")),
+    (".gvt1.com", ("Google / Android CDN", "App Updates & Media Downloads")),
+    (".gvt2.com", ("Google / Android CDN", "App Updates & Media Downloads")),
+    (".googleusercontent.com", ("Google User Content", "Photos, Drive & Cached Media")),
+    (".googleapis.com", ("Google Services", "Google Cloud / App API")),
+    (".gstatic.com", ("Google Static CDN", "Google Web & App Static Assets")),
+    (".1e100.net", ("Google Network", "Google Server Infrastructure")),
+    (".google.com", ("Google", "Google Web & Search")),
+    (".anthropic.com", ("Claude AI", "Anthropic AI Services")),
+    (".claude.ai", ("Claude AI", "Anthropic Claude")),
+    (".openai.com", ("ChatGPT / OpenAI", "OpenAI AI Platform")),
+    (".oaiusercontent.com", ("ChatGPT", "ChatGPT User Files & Media")),
+    (".oaistatic.com", ("ChatGPT", "ChatGPT Web Assets")),
+    (".hf.co", ("Hugging Face", "AI Models & Datasets CDN")),
+    (".huggingface.co", ("Hugging Face", "AI Models & Datasets")),
+    (".cursor.sh", ("Cursor AI", "Cursor IDE AI Backend")),
+    (".githubusercontent.com", ("GitHub", "Raw Files, Releases & Avatars")),
+    (".github.com", ("GitHub", "Code Hosting & Git")),
+    (".githubassets.com", ("GitHub", "GitHub Web Assets")),
+    (".ingest.sentry.io", ("Sentry", "App Crash & Error Telemetry")),
+    (".sentry.io", ("Sentry", "Error Monitoring")),
+    (".datadoghq.com", ("Datadog", "App Monitoring & Telemetry")),
+    (".telegram.org", ("Telegram", "Telegram Messenger")),
+    (".t.me", ("Telegram", "Telegram Links & Web")),
+    (".whatsapp.net", ("WhatsApp", "WhatsApp Messaging & Media")),
+    (".whatsapp.com", ("WhatsApp", "WhatsApp Web / App")),
+    (".cdninstagram.com", ("Instagram", "Instagram Photos & Reels CDN")),
+    (".instagram.com", ("Instagram", "Instagram Social App")),
+    (".fbcdn.net", ("Meta / Facebook", "Facebook / Instagram Media CDN")),
+    (".facebook.com", ("Meta / Facebook", "Facebook Social App")),
+    (".tiktokv.com", ("TikTok", "TikTok Video & API")),
+    (".tiktokcdn.com", ("TikTok", "TikTok Video CDN")),
+    (".byteoversea.com", ("TikTok / ByteDance", "ByteDance App Backend")),
+    (".twimg.com", ("X (Twitter)", "X Media & Images CDN")),
+    (".x.com", ("X (Twitter)", "X Social Platform")),
+    (".twitter.com", ("X (Twitter)", "X Social Platform")),
+    (".discordapp.com", ("Discord", "Discord Chat & Voice")),
+    (".discord.com", ("Discord", "Discord Chat & Voice")),
+    (".discord.media", ("Discord", "Discord Voice & Media")),
+    (".spotify.com", ("Spotify", "Spotify Music Streaming")),
+    (".scdn.co", ("Spotify", "Spotify Audio & Cover CDN")),
+    (".netflix.com", ("Netflix", "Netflix Streaming")),
+    (".nflxvideo.net", ("Netflix", "Netflix Video CDN")),
+    (".icloud.com", ("Apple iCloud", "Apple Cloud Sync & Drive")),
+    (".icloud-content.com", ("Apple iCloud", "Apple iCloud Media")),
+    (".cdn-apple.com", ("Apple CDN", "Apple App & OS Assets")),
+    (".mzstatic.com", ("Apple Media", "App Store & Apple Music Assets")),
+    (".apple.com", ("Apple Services", "Apple System & App Backend")),
+    (".windowsupdate.com", ("Windows Update", "Windows OS & Driver Updates")),
+    (".delivery.mp.microsoft.com", ("Windows Update", "Windows Update Delivery CDN")),
+    (".events.data.microsoft.com", ("Windows Telemetry", "Microsoft Diagnostics")),
+    (".telemetry.microsoft.com", ("Windows Telemetry", "Microsoft Crash & Usage Reports")),
+    (".office.com", ("Microsoft 365", "Office Apps & Cloud")),
+    (".office365.com", ("Microsoft 365", "Office Apps & Cloud")),
+    (".teams.microsoft.com", ("Microsoft Teams", "Video Meetings & Chat")),
+    (".microsoft.com", ("Microsoft", "Microsoft Services")),
+    (".amazonaws.com", ("Amazon AWS", "Cloud Hosting / App Backend")),
+    (".cloudfront.net", ("Amazon CloudFront", "AWS Edge CDN")),
+    (".cloudflare.com", ("Cloudflare", "CDN / Edge Network")),
+    (".cloudflare-dns.com", ("Cloudflare DNS", "Encrypted DNS (DoH/DoT)")),
+    (".fastly.net", ("Fastly CDN", "Web & App Edge CDN")),
+    (".akamaized.net", ("Akamai CDN", "Global Content Delivery CDN")),
+    (".akamaihd.net", ("Akamai CDN", "Global Content Delivery CDN")),
+    (".snapp.ir", ("Snapp", "Iran Ride-Hailing & SuperApp")),
+    (".snapp.taxi", ("Snapp", "Iran Ride-Hailing App")),
+    (".snappfood.ir", ("SnappFood", "Food Delivery App")),
+    (".tapsi.ir", ("Tapsi", "Iran Ride-Hailing App")),
+    (".digikala.com", ("Digikala", "Iran E-Commerce")),
+    (".irancell.ir", ("Irancell", "Mobile Operator & MyIrancell")),
+    (".mci.ir", ("Hamrah-e Aval", "Mobile Operator & MyMCI")),
+    (".shaparak.ir", ("Shaparak / Banking", "Iran Payment Gateway")),
+    (".asanpardakht.ir", ("Asan Pardakht (AP)", "Iran Payment App")),
+    (".aparat.com", ("Aparat", "Iran Video Streaming")),
+    (".divar.ir", ("Divar", "Iran Classifieds App")),
+    (".divarcdn.com", ("Divar", "Divar Media CDN")),
+    (".eitaa.com", ("Eitaa", "Iran Messaging App")),
+    (".rubika.ir", ("Rubika", "Iran SuperApp")),
+    (".bale.ai", ("Bale", "Iran Messaging & Banking")),
+)
+
+
+def _is_ip_literal(val):
+    s = str(val or "").strip()
+    if not s:
+        return False
+    try:
+        ipaddress.IPv4Address(s)
+        return True
+    except Exception:
+        return False
+
+
+def _classify_site_service(site, company="", rdns="", asn=""):
+    """Identify application name and human-readable purpose for domains, cryptic URLs, and raw IPs."""
+    s = str(site or "").strip().lower()
+    comp = str(company or "").strip()
+    comp_low = comp.lower()
+    asn_low = str(asn or "").strip().lower()
+    rdns_low = str(rdns or "").strip().lower()
+
+    if s in _EXACT_SERVICE_RULES:
+        return _EXACT_SERVICE_RULES[s]
+    if s.startswith("encrypted-tbn") and s.endswith(".gstatic.com"):
+        return ("Google Images", "Image Search Thumbnails")
+    if s.startswith("robin") and s.endswith(".googleapis.com"):
+        return ("Google Gemini", "Gemini AI Assistant Backend")
+    if s.startswith("lh") and s.endswith(".googleusercontent.com"):
+        return ("Google Photos / Media", "User Avatars & Photos CDN")
+
+    for cand in (s, rdns_low):
+        if not cand:
+            continue
+        if cand in _EXACT_SERVICE_RULES:
+            return _EXACT_SERVICE_RULES[cand]
+        for suf, meta in _SUFFIX_SERVICE_RULES:
+            if cand == suf.lstrip(".") or cand.endswith(suf):
+                return meta
+
+    if s in ("1.1.1.1", "1.0.0.1"):
+        return ("Cloudflare DNS", "Public DNS Resolver")
+    if s in ("8.8.8.8", "8.8.4.4"):
+        return ("Google Public DNS", "Public DNS Resolver")
+    if s.startswith("149.154.") or s.startswith("91.108."):
+        return ("Telegram", "Telegram Messenger Datacenter")
+
+    # Fallback by company / ASN from ipinfo.io / ipwho.is
+    if "telegram" in comp_low or "as62041" in asn_low:
+        return ("Telegram", "Telegram Messenger Network")
+    if "openai" in comp_low:
+        return ("ChatGPT / OpenAI", "OpenAI AI Network")
+    if "anthropic" in comp_low:
+        return ("Claude AI", "Anthropic AI Network")
+    if "google" in comp_low:
+        return ("Google", "Google Cloud / App Network")
+    if "cloudflare" in comp_low:
+        return ("Cloudflare", "CDN / Edge Proxy Network")
+    if "amazon" in comp_low or "aws" in comp_low:
+        return ("Amazon AWS", "Cloud Hosting / App Backend")
+    if "microsoft" in comp_low or "azure" in comp_low:
+        return ("Microsoft", "Microsoft / Azure Cloud")
+    if "apple" in comp_low:
+        return ("Apple", "Apple Cloud Network")
+    if "meta" in comp_low or "facebook" in comp_low:
+        return ("Meta", "Facebook / Instagram / WhatsApp")
+    if "bytedance" in comp_low or "tiktok" in comp_low:
+        return ("TikTok / ByteDance", "TikTok App Network")
+    if "valve" in comp_low or "steam" in comp_low:
+        return ("Steam", "Valve Gaming Network")
+    if any(k in comp_low for k in ("hetzner", "digitalocean", "ovh", "oracle", "contabo", "vultr", "linode", "aeza", "choopa")):
+        return (comp, "VPS / Cloud Server Hosting")
+    return ("", "")
+
+
+def _parse_ipinfo_org(org_raw):
+    txt = str(org_raw or "").strip()
+    if not txt:
+        return "", ""
+    parts = txt.split(None, 1)
+    if len(parts) == 2 and parts[0].upper().startswith("AS") and parts[0][2:].isdigit():
+        return parts[1].strip()[:64], parts[0].upper()
+    return txt[:64], ""
+
+
+def _fetch_ip_company_info(ip_str):
+    """Resolve company/ASN/country/PTR for a public IP using ipinfo.io (via SOCKS), ipwho.is, and ip-api.com."""
+    company = ""
+    asn = ""
+    country = ""
+    rdns = ""
+
+    # Local PTR check (fast)
     try:
         old_t = socket.getdefaulttimeout()
-        socket.setdefaulttimeout(1.8)
+        socket.setdefaulttimeout(1.2)
         try:
             host, _aliases, _addrs = socket.gethostbyaddr(ip_str)
-            ptr_norm = normalize_site_host(host)
+            rdns = normalize_site_host(host)
         finally:
             socket.setdefaulttimeout(old_t)
     except Exception:
-        ptr_norm = ""
+        pass
 
-    # Throttled lightweight Org/ASN lookup fallback when PTR is absent or generic
-    do_org = not ptr_norm
-    if do_org:
-        allow_org = False
-        now_m = time.monotonic()
+    # 1) ipinfo.io via local Xray SOCKS proxy (avoids direct Geo/403 blocks)
+    if SOCKS_PORT:
+        try:
+            res = subprocess.run(
+                ["curl", "-sS", "--connect-timeout", "2", "--max-time", "3",
+                 "--socks5-hostname", f"127.0.0.1:{SOCKS_PORT}",
+                 f"https://ipinfo.io/{ip_str}/json"],
+                capture_output=True, text=True,
+            )
+            if res.returncode == 0 and res.stdout.strip().startswith("{"):
+                j = json.loads(res.stdout)
+                comp, asn_val = _parse_ipinfo_org(j.get("org"))
+                if comp:
+                    company = comp
+                if asn_val:
+                    asn = asn_val
+                cc = str(j.get("country") or "").strip().upper()
+                if len(cc) == 2:
+                    country = cc
+                hn = normalize_site_host(j.get("hostname") or "")
+                if hn and not rdns:
+                    rdns = hn
+        except Exception:
+            pass
+
+    # 2) ipwho.is direct fallback (works directly without proxy too)
+    if not company:
+        try:
+            res = subprocess.run(
+                ["curl", "-sS", "--connect-timeout", "2", "--max-time", "3",
+                 f"https://ipwho.is/{ip_str}"],
+                capture_output=True, text=True,
+            )
+            if res.returncode == 0 and res.stdout.strip().startswith("{"):
+                j = json.loads(res.stdout)
+                if j.get("success") is True:
+                    cobj = j.get("connection") or {}
+                    comp = str(cobj.get("org") or cobj.get("isp") or "").strip()[:64]
+                    if comp:
+                        company = comp
+                    if cobj.get("asn"):
+                        asn = f"AS{cobj['asn']}"
+                    cc = str(j.get("country_code") or "").strip().upper()
+                    if len(cc) == 2 and not country:
+                        country = cc
+        except Exception:
+            pass
+
+    # 3) ip-api.com via SOCKS fallback
+    if not company and SOCKS_PORT:
+        try:
+            res = subprocess.run(
+                ["curl", "-sS", "--connect-timeout", "2", "--max-time", "3",
+                 "--socks5-hostname", f"127.0.0.1:{SOCKS_PORT}",
+                 f"http://ip-api.com/json/{ip_str}?fields=status,org,isp,as,asname,reverse,countryCode"],
+                capture_output=True, text=True,
+            )
+            if res.returncode == 0 and res.stdout.strip().startswith("{"):
+                j = json.loads(res.stdout)
+                if j.get("status") == "success":
+                    comp = str(j.get("org") or j.get("isp") or j.get("asname") or "").strip()[:64]
+                    if comp:
+                        company = comp
+                    _, asn_val = _parse_ipinfo_org(j.get("as"))
+                    if asn_val and not asn:
+                        asn = asn_val
+                    cc = str(j.get("countryCode") or "").strip().upper()
+                    if len(cc) == 2 and not country:
+                        country = cc
+                    rev = normalize_site_host(j.get("reverse") or "")
+                    if rev and not rdns:
+                        rdns = rev
+        except Exception:
+            pass
+
+    return company, asn, country, rdns
+
+
+def _save_ip_intel_entry(ip_str, company, asn, country, rdns):
+    now_i = int(time.time())
+    with _stats_lock:
+        if len(_ip_company_mem) > 8000:
+            _ip_company_mem.clear()
+        _ip_company_mem[ip_str] = (company, asn, country, rdns, float(now_i))
+        _rdns_cache[ip_str] = (rdns or company, float(now_i))
+        _ip_company_inflight.discard(ip_str)
+    if company or rdns:
+        try:
+            with _stats_db_lock:
+                conn = _stats_db_connect()
+                try:
+                    _ensure_stats_schema(conn)
+                    conn.execute(
+                        "INSERT INTO ip_intel_cache(ip, company, asn, country, rdns, updated_at) VALUES(?,?,?,?,?,?) "
+                        "ON CONFLICT(ip) DO UPDATE SET company=excluded.company, asn=excluded.asn, "
+                        "country=excluded.country, rdns=excluded.rdns, updated_at=excluded.updated_at",
+                        (ip_str, company, asn, country, rdns, now_i),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+        except Exception:
+            pass
+
+
+def _resolve_and_cache_ip_intel(ip_str):
+    try:
+        comp, asn, cc, rdns = _fetch_ip_company_info(ip_str)
+        _save_ip_intel_entry(ip_str, comp, asn, cc, rdns)
+        return comp, asn, cc, rdns
+    except Exception:
         with _stats_lock:
-            if (now_m - _rdns_rate_state["win_start"]) >= 60.0:
-                _rdns_rate_state["win_start"] = now_m
-                _rdns_rate_state["count"] = 0
-            if _rdns_rate_state["count"] < 20:
-                _rdns_rate_state["count"] += 1
-                allow_org = True
-        if allow_org:
-            try:
-                import urllib.request
-                req = urllib.request.Request(f"http://ip-api.com/json/{ip_str}?fields=status,org,isp,asname,reverse")
-                with urllib.request.urlopen(req, timeout=2.0) as resp:
-                    info = json.loads(resp.read().decode("utf-8", "ignore"))
-                if isinstance(info, dict) and info.get("status") == "success":
-                    if not ptr_norm and info.get("reverse"):
-                        ptr_norm = normalize_site_host(info.get("reverse"))
-                    org_raw = (info.get("org") or info.get("isp") or info.get("asname") or "").strip()
-                    if org_raw:
-                        org_lbl = org_raw[:48]
-            except Exception:
-                pass
+            _ip_company_inflight.discard(ip_str)
+        return "", "", "", ""
 
-    hint = ptr_norm or org_lbl
+
+def _rdns_lookup_worker(ip_str):
+    comp, asn, cc, ptr_norm = _resolve_and_cache_ip_intel(ip_str)
     with _stats_lock:
         if len(_rdns_cache) > 8000:
             _rdns_cache.clear()
-        _rdns_cache[ip_str] = (hint, time.time())
+        _rdns_cache[ip_str] = (ptr_norm or comp, time.time())
         _rdns_inflight.discard(ip_str)
 
 
@@ -7168,15 +7507,95 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
     blk_state = get_blocked_sites_state()
     blocked_set = {str(x.get("target") or "").strip().lower() for x in (blk_state.get("items") or []) if x.get("enabled", True)}
 
+    intel_map = {}
+    raw_ips_needed = set()
+    for sh, v in agg.items():
+        if _is_ip_literal(sh):
+            raw_ips_needed.add(sh)
+        elif v["ips"]:
+            raw_ips_needed.add(sorted(v["ips"])[0])
+
+    if raw_ips_needed:
+        now_i = int(now_ts)
+        with _stats_lock:
+            for ip_k in list(raw_ips_needed):
+                mhit = _ip_company_mem.get(ip_k)
+                if mhit and ((now_i - int(mhit[4])) < 604800 if (mhit[0] or mhit[3]) else (now_i - int(mhit[4])) < 300):
+                    intel_map[ip_k] = (mhit[0], mhit[1], mhit[2], mhit[3])
+        missing_db = [ip_k for ip_k in raw_ips_needed if ip_k not in intel_map]
+        if missing_db:
+            with _stats_db_lock:
+                conn = _stats_db_connect()
+                try:
+                    _ensure_stats_schema(conn)
+                    for i_off in range(0, len(missing_db), 200):
+                        chunk = missing_db[i_off:i_off + 200]
+                        ph = ",".join("?" for _ in chunk)
+                        for ip_k, comp, asn, cc, rdns_v, upd in conn.execute(
+                            f"SELECT ip, company, asn, country, rdns, updated_at FROM ip_intel_cache WHERE ip IN ({ph})",
+                            chunk,
+                        ):
+                            if (now_i - int(upd or 0)) < 604800 and (comp or rdns_v):
+                                intel_map[ip_k] = (comp or "", asn or "", cc or "", rdns_v or "")
+                                with _stats_lock:
+                                    _ip_company_mem[ip_k] = (comp or "", asn or "", cc or "", rdns_v or "", float(upd or now_i))
+                finally:
+                    conn.close()
+
+        # Proactively resolve top missing raw-IP rows (up to 10 in parallel within 1.8s budget)
+        if not os.environ.get("PIVOTUNNEL_SKIP_RDNS"):
+            priority_missing = [
+                sh for sh, _v in sorted(agg.items(), key=lambda kv: kv[1]["tx"] + kv[1]["rx"], reverse=True)
+                if _is_ip_literal(sh) and sh not in intel_map
+            ][:12]
+            futs = {}
+            for ip_k in priority_missing[:8]:
+                with _stats_lock:
+                    if ip_k in _ip_company_inflight:
+                        continue
+                    _ip_company_inflight.add(ip_k)
+                try:
+                    futs[ip_k] = _ip_company_executor.submit(_resolve_and_cache_ip_intel, ip_k)
+                except Exception:
+                    with _stats_lock:
+                        _ip_company_inflight.discard(ip_k)
+            if futs:
+                deadline = time.monotonic() + 1.8
+                for ip_k, fut in futs.items():
+                    rem_t = max(0.05, deadline - time.monotonic())
+                    try:
+                        res_t = fut.result(timeout=rem_t)
+                        if res_t and (res_t[0] or res_t[3]):
+                            intel_map[ip_k] = res_t
+                    except Exception:
+                        pass
+            for ip_k in priority_missing[8:]:
+                with _stats_lock:
+                    if ip_k in _ip_company_inflight:
+                        continue
+                    _ip_company_inflight.add(ip_k)
+                try:
+                    _ip_company_executor.submit(_resolve_and_cache_ip_intel, ip_k)
+                except Exception:
+                    with _stats_lock:
+                        _ip_company_inflight.discard(ip_k)
+
     for sh, v in agg.items():
         ips_sorted = sorted(v["ips"])
-        rdns_hint = ""
-        if sh in v["ips"]:
+        is_raw_ip = _is_ip_literal(sh)
+        lookup_ip = sh if is_raw_ip else (ips_sorted[0] if ips_sorted else "")
+        i_tup = intel_map.get(lookup_ip) if lookup_ip else None
+        comp_hint = (i_tup[0] if i_tup else "")
+        asn_hint = (i_tup[1] if i_tup else "")
+        cc_hint = (i_tup[2] if i_tup else "")
+        rdns_hint = (i_tup[3] if (is_raw_ip and i_tup) else "")
+        if is_raw_ip and not rdns_hint and sh in v["ips"]:
             rh = rdns_snap.get(sh)
-            if rh and rh[0]:
+            if rh and rh[0] and "." in rh[0] and " " not in rh[0]:
                 rdns_hint = rh[0]
+        app_name, app_desc = _classify_site_service(sh, company=comp_hint, rdns=rdns_hint, asn=asn_hint)
         if q_low:
-            hay = " ".join([sh, rdns_hint] + ips_sorted).lower()
+            hay = " ".join([sh, rdns_hint, comp_hint, asn_hint, app_name, app_desc] + ips_sorted).lower()
             if q_low not in hay:
                 continue
         tot = v["tx"] + v["rx"]
@@ -7187,7 +7606,13 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
         rule_st = "blocked" if sh_low in blocked_set else ("direct" if sh_low in direct_set else "")
         rows_out.append({
             "site": sh,
+            "is_ip": is_raw_ip,
             "rdns": rdns_hint,
+            "company": comp_hint,
+            "asn": asn_hint,
+            "country": cc_hint,
+            "app": app_name,
+            "app_desc": app_desc,
             "ips": ips_sorted[:5],
             "ip_count": len(ips_sorted),
             "tx_bytes": v["tx"],
@@ -7203,7 +7628,7 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
         })
 
     skey = (sort_by or "total_bytes").strip().lower()
-    if skey not in ("total_bytes", "rx_bytes", "tx_bytes", "site", "bw", "flows"):
+    if skey not in ("total_bytes", "rx_bytes", "tx_bytes", "site", "app", "bw", "flows"):
         skey = "total_bytes"
     sdir = "asc" if (sort_dir or "desc").strip().lower() == "asc" else "desc"
     rev = (sdir == "desc")
@@ -7211,6 +7636,9 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
     def _sort_key(r):
         if skey == "site":
             return (r["site"].lower(),)
+        if skey == "app":
+            lbl = (r.get("app") or r.get("company") or "").lower()
+            return (lbl, r["total_bytes"])
         if skey == "bw":
             eff = r["total_bps"] if r["total_bps"] > 0 else r["avg_bps"]
             return (eff, r["total_bytes"])

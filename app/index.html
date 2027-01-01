@@ -1579,8 +1579,8 @@
           </select>
         </div>
         <div>
-          <label for="statsSiteSearchInput" class="stat-label" data-fa="جستجوی دامنه یا IP">Filter Domain / IP</label>
-          <input id="statsSiteSearchInput" class="ltr" placeholder="e.g. youtube.com or 172.64…" data-fa-ph="مثلاً youtube.com یا IP…" autocomplete="off" spellcheck="false">
+          <label for="statsSiteSearchInput" class="stat-label" data-fa="جستجوی دامنه، اپ، کمپانی یا IP">Filter Domain, App, Company or IP</label>
+          <input id="statsSiteSearchInput" class="ltr" placeholder="e.g. youtube.com, Telegram, Gemini…" data-fa-ph="مثلاً youtube.com یا Telegram یا IP…" autocomplete="off" spellcheck="false">
         </div>
       </div>
 
@@ -6221,6 +6221,7 @@ function renderDeviceSites(d) {
           <tr>
             <th>#</th>
             <th>${sortHdr('site', T('Site / Destination IP', 'سایت / آدرس IP مقصد'))}</th>
+            <th>${sortHdr('app', T('App / Company', 'اپلیکیشن / کمپانی'))}</th>
             <th>${sortHdr('total_bytes', T('Total Volume', 'حجم کل'))}</th>
             <th>${sortHdr('rx_bytes', T('Download ↓', 'دانلود ↓'))}</th>
             <th>${sortHdr('tx_bytes', T('Upload ↑', 'آپلود ↑'))}</th>
@@ -6235,6 +6236,15 @@ function renderDeviceSites(d) {
             const subHint = r.rdns
               ? `<div class="site-meta ltr">${esc(r.rdns)}</div>`
               : (ipsStr && ipsStr !== r.site ? `<div class="site-meta ltr num">${esc(ipsStr)}${r.ip_count > (r.ips || []).length ? ` (+${r.ip_count - r.ips.length})` : ''}</div>` : '');
+            const appStr = r.app || '';
+            const compStr = r.company ? (r.country ? `${r.company} · ${r.country}` : r.company) : '';
+            const descStr = r.app_desc || '';
+            const subAppLine = (compStr && descStr && compStr.toLowerCase() !== descStr.toLowerCase())
+              ? `${descStr} · ${compStr}`
+              : (descStr || compStr);
+            const appCellHtml = (appStr || subAppLine)
+              ? `<div style="min-width:130px">${appStr ? `<span class="badge b-info b-xs ltr">${esc(appStr)}</span>` : ''}${subAppLine ? `<div class="site-meta ltr" style="margin-top:3px">${esc(subAppLine)}</div>` : ''}</div>`
+              : `<span class="site-meta">—</span>`;
             const isLive = Number(r.total_bps || 0) > 0;
             const bwPill = isLive
               ? renderSpeedPillHtml(r.total_bps)
@@ -6257,6 +6267,7 @@ function renderDeviceSites(d) {
                   <div class="site-domain ltr">${siteEsc}${stBadge}</div>
                   ${subHint}
                 </td>
+                <td>${appCellHtml}</td>
                 <td>
                   <div class="ltr num fw700">${formatBytes(r.total_bytes)} <span class="badge b-ok num" style="font-size:9px;padding:1px 5px">${esc(r.share_pct)}%</span></div>
                   <div class="bar-track" style="margin-top:4px;min-width:90px"><div class="bar-fill" style="width:${pctBar}%"></div></div>
@@ -6276,6 +6287,7 @@ function renderDeviceSites(d) {
               <div>${T('Total', 'جمع کل')} <span class="badge b-mute b-xs num">${Number(d.site_count || rows.length).toLocaleString()} ${T('sites', 'سایت')}</span></div>
               <div class="site-meta ltr">${esc((d.device && d.device !== 'all') ? d.device : T('All Devices', 'همه دستگاه‌ها'))}</div>
             </td>
+            <td class="site-meta">—</td>
             <td class="ltr num" style="color:#fff">${formatBytes(d.total_bytes || 0)}</td>
             <td class="ltr num" style="color:#34d399">↓ ${formatBytes(d.total_rx_bytes || 0)}</td>
             <td class="ltr num" style="color:#38bdf8">↑ ${formatBytes(d.total_tx_bytes || 0)}</td>
