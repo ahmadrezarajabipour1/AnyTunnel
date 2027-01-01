@@ -784,6 +784,14 @@
   }
   .site-tbl td { padding: 9px 10px; border-bottom: 1px solid rgba(148, 163, 184, 0.08); vertical-align: middle; }
   .site-tbl tr:last-child td { border-bottom: none; }
+  .site-tbl tfoot td {
+    padding: 10px;
+    border-top: 2px solid rgba(56, 189, 248, 0.35);
+    border-bottom: none;
+    background: rgba(14, 165, 233, 0.08);
+    color: var(--text);
+    font-weight: 700;
+  }
   .site-tbl tr:hover td { background: rgba(56, 189, 248, 0.04); }
   .site-domain { font-weight: 700; color: var(--text); word-break: break-word; }
   .site-meta { font-size: 11px; color: var(--muted); }
@@ -6261,6 +6269,19 @@ function renderDeviceSites(d) {
             `;
           }).join('')}
         </tbody>
+        <tfoot>
+          <tr>
+            <td class="num site-meta">Σ</td>
+            <td>
+              <div>${T('Total', 'جمع کل')} <span class="badge b-mute b-xs num">${Number(d.site_count || rows.length).toLocaleString()} ${T('sites', 'سایت')}</span></div>
+              <div class="site-meta ltr">${esc((d.device && d.device !== 'all') ? d.device : T('All Devices', 'همه دستگاه‌ها'))}</div>
+            </td>
+            <td class="ltr num" style="color:#fff">${formatBytes(d.total_bytes || 0)}</td>
+            <td class="ltr num" style="color:#34d399">↓ ${formatBytes(d.total_rx_bytes || 0)}</td>
+            <td class="ltr num" style="color:#38bdf8">↑ ${formatBytes(d.total_tx_bytes || 0)}</td>
+            <td colspan="2" class="site-meta">${rows.length < Number(d.site_count || rows.length) ? esc(T(`Showing top ${rows.length} of ${d.site_count}`, `نمایش ${rows.length} از ${d.site_count}`)) : '—'}</td>
+          </tr>
+        </tfoot>
       </table>
     </div>
   `;

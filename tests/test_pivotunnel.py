@@ -926,6 +926,12 @@ class PivoTunnelTests(unittest.TestCase):
                 # Custom hours & query filter
                 r_q = srv.get_device_sites_stats(device="Macbook M3", hours=48, query="claude")
                 self.assertEqual([x["site"] for x in r_q["sites"]], ["claude.ai"])
+                self.assertEqual(r_q["total_bytes"], 50000)
+                self.assertEqual(r_q["total_rx_bytes"], 50000)
+                self.assertEqual(r_q["total_tx_bytes"], 0)
+                self.assertEqual(r_1h["total_rx_bytes"], 600000)
+                self.assertEqual(r_1h["total_tx_bytes"], 90000)
+                self.assertEqual(r_1h["total_bytes"], 690000)
         finally:
             if orig_skip_rdns is None:
                 os.environ.pop("PIVOTUNNEL_SKIP_RDNS", None)

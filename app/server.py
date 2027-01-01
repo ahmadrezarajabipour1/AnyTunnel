@@ -7218,6 +7218,9 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
 
     rows_out.sort(key=lambda r: (r["site"].lower()))
     rows_out.sort(key=_sort_key, reverse=rev)
+    matched_tx = sum(r["tx_bytes"] for r in rows_out) if q_low else grand_tx
+    matched_rx = sum(r["rx_bytes"] for r in rows_out) if q_low else grand_rx
+    matched_tot = matched_tx + matched_rx
     return {
         "device": dev_filter or "all",
         "devices": sorted(known_devs, key=lambda s: s.lower()),
@@ -7227,9 +7230,9 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
         "to_ts": end_ts,
         "sort_by": skey,
         "sort_dir": sdir,
-        "total_tx_bytes": grand_tx,
-        "total_rx_bytes": grand_rx,
-        "total_bytes": grand_total,
+        "total_tx_bytes": matched_tx,
+        "total_rx_bytes": matched_rx,
+        "total_bytes": matched_tot,
         "site_count": len(rows_out),
         "collector": rt_snap,
         "blocked_items": blk_state.get("items", []),
