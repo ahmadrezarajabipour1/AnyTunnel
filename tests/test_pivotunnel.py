@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -1256,6 +1257,65 @@ class PivoTunnelTests(unittest.TestCase):
                 os.environ.pop("PIVOTUNNEL_SKIP_RDNS", None)
             else:
                 os.environ["PIVOTUNNEL_SKIP_RDNS"] = orig_skip
+
+    def test_direct_sites_wildcard_and_regex_rules(self):
+        srv = self.srv
+        xa = self.xa
+        self.assertEqual(srv.normalize_site_rule_target("*.filimo.com"), ("*.filimo.com", "domain"))
+        self.assertEqual(srv.normalize_site_rule_target("*.filimo.*"), ("*.filimo.*", "domain"))
+        self.assertEqual(srv.normalize_site_rule_target("cdn-*.filimo.*"), ("cdn-*.filimo.*", "domain"))
+        self.assertEqual(
+            srv.normalize_site_rule_target(r"regexp:(?:^|\.)aparat\.[a-z]{2,6}$"),
+            (r"regexp:(?:^|\.)aparat\.[a-z]{2,6}$", "domain"),
+        )
+        self.assertEqual(
+            srv.normalize_site_rule_target(r"/(?:^|\.)telewebion\.[a-z]+$/"),
+            (r"regexp:(?:^|\.)telewebion\.[a-z]+$", "domain"),
+        )
+        self.assertEqual(srv.normalize_site_rule_target("*"), (None, None))
+        self.assertEqual(srv.normalize_site_rule_target("*.*"), (None, None))
+        self.assertEqual(srv.normalize_site_rule_target("*.local"), (None, None))
+        self.assertEqual(srv.normalize_site_rule_target("regexp:[unclosed"), (None, None))
+
+        rx_filimo = re.compile(xa._site_pattern_to_xray("*.filimo.*").split(":", 1)[1])
+        self.assertIsNotNone(rx_filimo.search("filimo.com"))
+        self.assertIsNotNone(rx_filimo.search("www.filimo.com"))
+        self.assertIsNotNone(rx_filimo.search("static.cdn.filimo.ir"))
+        self.assertIsNotNone(rx_filimo.search("filimo.co.uk"))
+        self.assertIsNone(rx_filimo.search("evilfilimo.com"))
+
+        orig_ds = srv.DIRECT_SITES_FILE
+        orig_bs = srv.BLOCKED_SITES_FILE
+        orig_xds = xa.DIRECT_SITES_FILE
+        orig_xdr = xa.DEVICE_ROUTES_FILE
+        orig_reapply = srv.reapply_active_xray
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                srv.DIRECT_SITES_FILE = os.path.join(tmpdir, "direct-sites.json")
+                srv.BLOCKED_SITES_FILE = os.path.join(tmpdir, "blocked-sites.json")
+                xa.DIRECT_SITES_FILE = srv.DIRECT_SITES_FILE
+                xa.DEVICE_ROUTES_FILE = os.path.join(tmpdir, "device-routes.json")
+                srv.reapply_active_xray = lambda: None
+
+                res = srv.add_direct_sites("*.filimo.com\n*.filimo.*\nregexp:^(?:.+\\.)?aparat\\.[a-z]{2,6}$\nsnapp.ir")
+                self.assertEqual(len(res["added"]), 4)
+                _, _, pats = xa._load_direct_config()
+                self.assertIn(r"regexp:(?:^|\.)filimo\.com$", pats)
+                self.assertIn(r"regexp:(?:^|\.)filimo\..+$", pats)
+                self.assertIn(r"regexp:^(?:.+\.)?aparat\.[a-z]{2,6}$", pats)
+                self.assertIn("domain:snapp.ir", pats)
+
+                # Toggle & delete wildcard/regex rules cleanly
+                st_tog = srv.toggle_direct_site("*.filimo.*", False)
+                self.assertFalse([x for x in st_tog["domains"] if x["domain"] == "*.filimo.*"][0]["enabled"])
+                st_del = srv.delete_direct_site("*.filimo.*")
+                self.assertNotIn("*.filimo.*", [x["domain"] for x in st_del["domains"]])
+        finally:
+            srv.DIRECT_SITES_FILE = orig_ds
+            srv.BLOCKED_SITES_FILE = orig_bs
+            xa.DIRECT_SITES_FILE = orig_xds
+            xa.DEVICE_ROUTES_FILE = orig_xdr
+            srv.reapply_active_xray = orig_reapply
 
 
 if __name__ == "__main__":

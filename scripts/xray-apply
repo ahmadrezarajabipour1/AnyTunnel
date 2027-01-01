@@ -67,6 +67,56 @@ def _load_network_config():
     return lan_ip, tproxy_port, socks_port, bindings
 
 _HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+_WILDCARD_HOST_RE = re.compile(r"^[a-z0-9._*-]{2,128}$")
+
+
+def _wildcard_to_xray_regexp(pat):
+    p = (pat or "").strip().lower()
+    prefix = r"(?:^|\.)" if p.startswith("*.") else "^"
+    if p.startswith("*."):
+        p = p[2:]
+    ends_dot_star = p.endswith(".*")
+    if ends_dot_star:
+        p = p[:-2]
+    parts = [prefix]
+    for ch in p:
+        if ch == "*":
+            parts.append(".*")
+        elif ch == ".":
+            parts.append(r"\.")
+        else:
+            parts.append(re.escape(ch))
+    if ends_dot_star:
+        parts.append(r"\..+$")
+    else:
+        parts.append("$")
+    return "".join(parts)
+
+
+def _site_pattern_to_xray(raw_pat):
+    s = str(raw_pat or "").strip()
+    if not s:
+        return None
+    low = s.lower()
+    if low.startswith("regexp:") or low.startswith("regex:"):
+        rx = s.split(":", 1)[1].strip()
+        if not rx:
+            return None
+        try:
+            re.compile(rx)
+        except re.error:
+            return None
+        return f"regexp:{rx}"
+    if "*" in low and _WILDCARD_HOST_RE.match(low) and ".." not in low:
+        rx = _wildcard_to_xray_regexp(low)
+        try:
+            re.compile(rx)
+        except re.error:
+            return None
+        return f"regexp:{rx}"
+    if _HOST_RE.match(low):
+        return f"domain:{low}"
+    return None
 
 
 def _is_ipv4_or_ipv6(val):
@@ -276,7 +326,8 @@ def _load_blocked_config():
         for item in items:
             if not isinstance(item, dict) or not item.get("enabled", True):
                 continue
-            tgt = (item.get("target") or "").strip().lower()
+            tgt_raw = (item.get("target") or "").strip()
+            tgt = tgt_raw.lower()
             if not tgt:
                 continue
             try:
@@ -288,11 +339,10 @@ def _load_blocked_config():
                 continue
             except Exception:
                 pass
-            if _HOST_RE.match(tgt):
-                pat = f"domain:{tgt}"
-                if pat not in seen_d:
-                    seen_d.add(pat)
-                    doms.append(pat)
+            pat = _site_pattern_to_xray(tgt_raw)
+            if pat and pat not in seen_d:
+                seen_d.add(pat)
+                doms.append(pat)
         return (doms, ips)
     except Exception:
         return ([], [])
@@ -316,12 +366,11 @@ def _load_direct_config():
         for item in data.get("domains", []):
             if not isinstance(item, dict) or not item.get("enabled", True):
                 continue
-            dom = (item.get("domain") or "").strip().lower()
-            if _HOST_RE.match(dom):
-                rule_dom = f"domain:{dom}"
-                if rule_dom not in seen:
-                    seen.add(rule_dom)
-                    patterns.append(rule_dom)
+            dom = (item.get("domain") or "").strip()
+            rule_dom = _site_pattern_to_xray(dom)
+            if rule_dom and rule_dom not in seen:
+                seen.add(rule_dom)
+                patterns.append(rule_dom)
         return (True, bypass_ir, patterns)
     except Exception:
         return (False, False, [])

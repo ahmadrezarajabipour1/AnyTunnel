@@ -1397,8 +1397,8 @@
           <h2 class="card-title" data-fa="افزودن سایت یا دامنه جدید به لیست مستقیم">Add Domains to Direct Bypass List</h2>
         </div>
         <div class="mb10">
-          <label for="siteAddInput" class="stat-label" data-fa="دامنه یا آدرس سایت (امکان وارد کردن چند دامنه با خط جدید یا فاصله)">Domains (one per line or space-separated)</label>
-          <textarea id="siteAddInput" class="ltr" placeholder="e.g.&#10;example.com&#10;bank.local" data-fa-ph="مثلا: pgcolor.ir&#10;snapp.ir&#10;linkedin.com" spellcheck="false"></textarea>
+          <label for="siteAddInput" class="stat-label" data-fa="دامنه، الگو (Wildcard مثل *.filimo.*) یا Regex (هر مورد در یک خط)">Domains, Wildcards (*.filimo.*), or Regex (regexp:... — one per line)</label>
+          <textarea id="siteAddInput" class="ltr" placeholder="e.g.&#10;*.filimo.com&#10;*.filimo.*&#10;regexp:(^|\.)aparat\.[a-z]+$&#10;snapp.ir" data-fa-ph="مثال:&#10;*.filimo.com&#10;*.filimo.*&#10;regexp:(^|\.)aparat\.[a-z]+$&#10;snapp.ir" spellcheck="false"></textarea>
         </div>
         <div class="grid2 mb10">
           <div>
@@ -7015,14 +7015,19 @@ function renderDirectSites(st) {
   }
 
   list.innerHTML = filtered.map(item => {
-    const domEsc = esc(item.domain);
+    const domStr = String(item.domain || '');
+    const domEsc = esc(domStr);
     const catEsc = esc(item.category ? trSrv(item.category) : T('Custom', 'سفارشی'));
     const noteEsc = esc(item.note || '');
+    const patBadge = domStr.toLowerCase().startsWith('regexp:')
+      ? '<span class="badge b-warn b-xs ltr">Regex</span>'
+      : (domStr.includes('*') ? '<span class="badge b-ok b-xs ltr">Wildcard</span>' : '');
     return `
       <div class="site-row ${item.enabled ? '' : 'is-off'}">
         <div class="site-info">
           <div class="site-dom ltr">${domEsc}</div>
           <div class="site-meta">
+            ${patBadge}
             <span class="badge b-info">${catEsc}</span>
             ${noteEsc ? `<span>${noteEsc}</span>` : ''}
           </div>

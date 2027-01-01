@@ -3541,11 +3541,110 @@ def normalize_site_domain(raw):
     return s
 
 
+_WILDCARD_SITE_RE = re.compile(r"^[a-z0-9._*-]{2,128}$")
+
+
+def _wildcard_to_xray_regexp(pat):
+    p = (pat or "").strip().lower()
+    prefix = r"(?:^|\.)" if p.startswith("*.") else "^"
+    if p.startswith("*."):
+        p = p[2:]
+    ends_dot_star = p.endswith(".*")
+    if ends_dot_star:
+        p = p[:-2]
+    parts = [prefix]
+    for ch in p:
+        if ch == "*":
+            parts.append(".*")
+        elif ch == ".":
+            parts.append(r"\.")
+        else:
+            parts.append(re.escape(ch))
+    if ends_dot_star:
+        parts.append(r"\..+$")
+    else:
+        parts.append("$")
+    return "".join(parts)
+
+
+def _split_site_rule_tokens(raw_text):
+    tokens = []
+    for raw_ln in (raw_text or "").splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        low = ln.lower()
+        if low.startswith("regexp:") or low.startswith("regex:") or (len(ln) >= 3 and ln.startswith("/") and ln.endswith("/")):
+            tokens.append(ln)
+        else:
+            for t in re.split(r"[\s,;،]+", ln):
+                if t:
+                    tokens.append(t)
+    return tokens
+
+
+def _compile_site_matchers(targets):
+    exact = set()
+    regexes = []
+    for raw_t in targets or []:
+        t = str(raw_t or "").strip()
+        if not t:
+            continue
+        low = t.lower()
+        if low.startswith("regexp:") or low.startswith("regex:"):
+            rx_body = t.split(":", 1)[1].strip()
+            try:
+                regexes.append(re.compile(rx_body, re.IGNORECASE))
+            except re.error:
+                pass
+        elif "*" in low and _WILDCARD_SITE_RE.match(low):
+            try:
+                regexes.append(re.compile(_wildcard_to_xray_regexp(low), re.IGNORECASE))
+            except re.error:
+                pass
+        else:
+            exact.add(low)
+    return exact, regexes
+
+
+def _site_matches_rules(host_low, compiled_rules):
+    exact, regexes = compiled_rules
+    if host_low in exact:
+        return True
+    for dom in exact:
+        if "." in dom and host_low.endswith("." + dom):
+            return True
+    for rx in regexes:
+        if rx.search(host_low):
+            return True
+    return False
+
+
 def normalize_site_rule_target(raw):
-    """Normalize a domain or public IPv4/CIDR target; returns (normalized_str, 'domain'|'ip') or (None, None)."""
+    """Normalize a domain, wildcard (*.foo.*), regex (regexp:...), or public IPv4/CIDR target."""
     s = (raw or "").strip()
     if not s:
         return None, None
+    low = s.lower()
+    if low.startswith("regexp:") or low.startswith("regex:"):
+        rx = s.split(":", 1)[1].strip()
+        if not rx or len(rx) > 160 or any(c.isspace() for c in rx):
+            return None, None
+        try:
+            re.compile(rx)
+        except re.error:
+            return None, None
+        return f"regexp:{rx}", "domain"
+    if len(s) >= 3 and s.startswith("/") and s.endswith("/"):
+        rx = s[1:-1].strip()
+        if not rx or len(rx) > 160 or any(c.isspace() for c in rx):
+            return None, None
+        try:
+            re.compile(rx)
+        except re.error:
+            return None, None
+        return f"regexp:{rx}", "domain"
+
     if "://" in s:
         s = s.split("://", 1)[1]
     if "@" in s:
@@ -3564,6 +3663,22 @@ def normalize_site_rule_target(raw):
             return None, None
         val = str(net.network_address) if net.prefixlen == 32 else str(net)
         return val, "ip"
+    w = s.lower().strip(".")
+    if "*" in w:
+        if s.lower().startswith("*.") and not w.startswith("*."):
+            w = "*." + w
+        if s.lower().endswith(".*") and not w.endswith(".*"):
+            w = w + ".*"
+        if not _WILDCARD_SITE_RE.match(w) or ".." in w:
+            return None, None
+        alnum_cnt = sum(1 for ch in w if ch.isalnum())
+        if alnum_cnt < 2 or w in ("localhost", "*.local") or w.endswith(".local"):
+            return None, None
+        try:
+            re.compile(_wildcard_to_xray_regexp(w))
+        except re.error:
+            return None, None
+        return w, "domain"
     dom = normalize_site_domain(raw)
     if dom:
         return dom, "domain"
@@ -3653,9 +3768,9 @@ def set_direct_sites_settings(enabled, bypass_ir_tld):
 
 
 def add_direct_sites(raw_text, category="سفارشی", note=""):
-    tokens = [t for t in re.split(r"[\s,;،]+", (raw_text or "").strip()) if t]
+    tokens = _split_site_rule_tokens(raw_text)
     if not tokens:
-        raise ValueError("حداقل یک دامنه یا آدرس سایت وارد کنید")
+        raise ValueError("حداقل یک دامنه، الگو یا Regex وارد کنید")
     cat = (category or "سفارشی").strip()[:40] or "سفارشی"
     nt = (note or "").strip()[:80]
     added = []
@@ -3840,7 +3955,7 @@ def _remove_from_direct_silent(targets):
 
 
 def add_blocked_sites(raw_text, note=""):
-    tokens = [t for t in re.split(r"[\s,;،]+", (raw_text or "").strip()) if t]
+    tokens = _split_site_rule_tokens(raw_text)
     if not tokens:
         raise ValueError("حداقل یک دامنه یا IP برای بلاک کردن وارد کنید")
     nt = (note or "").strip()[:80]
@@ -7516,12 +7631,14 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
         except Exception:
             ds_state = {}
     direct_set = {
-        str(x.get("domain") or "").strip().lower()
+        str(x.get("domain") or "").strip()
         for x in (ds_state.get("domains") or [])
         if isinstance(x, dict) and x.get("enabled", True) and x.get("domain")
     }
     blk_state = get_blocked_sites_state()
-    blocked_set = {str(x.get("target") or "").strip().lower() for x in (blk_state.get("items") or []) if x.get("enabled", True)}
+    blocked_set = {str(x.get("target") or "").strip() for x in (blk_state.get("items") or []) if x.get("enabled", True)}
+    direct_matchers = _compile_site_matchers(direct_set)
+    blocked_matchers = _compile_site_matchers(blocked_set)
 
     intel_map = {}
     raw_ips_needed = set()
@@ -7631,7 +7748,7 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
         l_tx = round(lr[0], 1)
         l_rx = round(lr[1], 1)
         sh_low = sh.lower()
-        rule_st = "blocked" if sh_low in blocked_set else ("direct" if sh_low in direct_set else "")
+        rule_st = "blocked" if _site_matches_rules(sh_low, blocked_matchers) else ("direct" if _site_matches_rules(sh_low, direct_matchers) else "")
         rows_out.append({
             "site": sh,
             "is_ip": is_raw_ip,
