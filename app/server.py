@@ -7397,7 +7397,7 @@ def _resolve_site_window(range_key="24h", hours=None, minutes=None, from_ts=None
     return now_i - span_s, now_i, gran, norm_rk
 
 
-def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None, from_ts=None, to_ts=None, query="", limit=100, sort_by="total_bytes", sort_dir="desc"):
+def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None, from_ts=None, to_ts=None, query="", limit=100, sort_by="total_bytes", sort_dir="desc", apps=None):
     """Return per-site/IP volume and bandwidth breakdown for one or all devices over any timeframe, flexibly sorted."""
     now_ts = time.time()
     start_ts, end_ts, gran, norm_range = _resolve_site_window(
@@ -7407,6 +7407,21 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
     if dev_filter.lower() in ("all", "__all__"):
         dev_filter = ""
     q_low = (query or "").strip().lower()
+    app_sel_list = []
+    if isinstance(apps, (list, tuple, set)):
+        app_sel_list = [str(a).strip() for a in apps if str(a).strip()]
+    elif isinstance(apps, str) and apps.strip():
+        s_app = apps.strip()
+        if s_app.startswith("["):
+            try:
+                parsed_apps = json.loads(s_app)
+                if isinstance(parsed_apps, list):
+                    app_sel_list = [str(a).strip() for a in parsed_apps if str(a).strip()]
+            except Exception:
+                app_sel_list = []
+        else:
+            app_sel_list = [a.strip() for a in s_app.split(",") if a.strip()]
+    app_sel_low = {a.lower() for a in app_sel_list}
     try:
         lim = max(1, min(500, int(limit or 100)))
     except Exception:
@@ -7491,6 +7506,7 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
     grand_total = grand_tx + grand_rx
 
     rows_out = []
+    app_opts_agg = {}  # eff_label -> [total_bytes, count]
     ds_state = {}
     if os.path.isfile(DIRECT_SITES_FILE):
         try:
@@ -7599,6 +7615,18 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
             if q_low not in hay:
                 continue
         tot = v["tx"] + v["rx"]
+        eff_app_lbl = app_name or comp_hint or "__other__"
+        ao = app_opts_agg.setdefault(eff_app_lbl, [0, 0])
+        ao[0] += tot
+        ao[1] += 1
+        if app_sel_low:
+            cands_low = {eff_app_lbl.lower()}
+            if app_name:
+                cands_low.add(app_name.lower())
+            if comp_hint:
+                cands_low.add(comp_hint.lower())
+            if not (cands_low & app_sel_low):
+                continue
         lr = live_map.get(sh, [0.0, 0.0])
         l_tx = round(lr[0], 1)
         l_rx = round(lr[1], 1)
@@ -7646,9 +7674,14 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
 
     rows_out.sort(key=lambda r: (r["site"].lower()))
     rows_out.sort(key=_sort_key, reverse=rev)
-    matched_tx = sum(r["tx_bytes"] for r in rows_out) if q_low else grand_tx
-    matched_rx = sum(r["rx_bytes"] for r in rows_out) if q_low else grand_rx
+    has_filter = bool(q_low or app_sel_low)
+    matched_tx = sum(r["tx_bytes"] for r in rows_out) if has_filter else grand_tx
+    matched_rx = sum(r["rx_bytes"] for r in rows_out) if has_filter else grand_rx
     matched_tot = matched_tx + matched_rx
+    app_options = [
+        {"value": k, "label": k, "bytes": v[0], "count": v[1]}
+        for k, v in sorted(app_opts_agg.items(), key=lambda kv: (kv[0] == "__other__", -kv[1][0], kv[0].lower()))
+    ]
     return {
         "device": dev_filter or "all",
         "devices": sorted(known_devs, key=lambda s: s.lower()),
@@ -7658,6 +7691,8 @@ def get_device_sites_stats(device="", range_key="24h", hours=None, minutes=None,
         "to_ts": end_ts,
         "sort_by": skey,
         "sort_dir": sdir,
+        "apps": app_sel_list,
+        "app_options": app_options,
         "total_tx_bytes": matched_tx,
         "total_rx_bytes": matched_rx,
         "total_bytes": matched_tot,
@@ -8456,13 +8491,16 @@ class PanelHandler(BaseHTTPRequestHandler):
                 f_ts = qs.get("from", [None])[0]
                 t_ts = qs.get("to", [None])[0]
                 q_str = (qs.get("q", [""])[0] or "").strip()
+                app_list = [a.strip() for a in qs.get("app", []) if a.strip()]
+                if not app_list and qs.get("apps"):
+                    app_list = qs.get("apps", [""])[0]
                 lim = qs.get("limit", ["100"])[0]
                 s_by = (qs.get("sort_by", ["total_bytes"])[0] or "total_bytes").strip().lower()
                 s_dir = (qs.get("sort_dir", ["desc"])[0] or "desc").strip().lower()
                 self._json({"ok": True, "data": get_device_sites_stats(
                     device=dev, range_key=rng, hours=hrs, minutes=mins,
                     from_ts=f_ts, to_ts=t_ts, query=q_str, limit=lim,
-                    sort_by=s_by, sort_dir=s_dir,
+                    sort_by=s_by, sort_dir=s_dir, apps=app_list,
                 )})
             elif path == "/api/mt/night-links":
                 self._json({"ok": True, "data": mt_night_links_status()})

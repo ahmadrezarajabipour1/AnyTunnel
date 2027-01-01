@@ -792,6 +792,39 @@
     color: var(--text);
     font-weight: 700;
   }
+  .site-filter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 767px) { .site-filter-grid { grid-template-columns: minmax(0, 1fr); } }
+  .excel-flt { position: relative; min-width: 0; }
+  .excel-flt-btn {
+    width: 100%; min-height: 44px; padding: 8px 11px;
+    background: #090e17; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    color: var(--text); font-size: 13px; font-weight: 600;
+    justify-content: space-between; gap: 6px;
+  }
+  .excel-flt-btn.is-filtered { border-color: var(--accent); background: rgba(14, 165, 233, 0.12); color: #38bdf8; }
+  .excel-flt-menu {
+    position: absolute; top: calc(100% + 4px); left: 0; right: 0;
+    min-width: 260px; max-width: calc(100vw - 32px);
+    background: #0c1320; border: 1px solid var(--border-strong); border-radius: 12px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72); z-index: 46; overflow: hidden;
+  }
+  .excel-flt-top { padding: 8px; border-bottom: 1px solid var(--border); background: #080d16; display: flex; flex-direction: column; gap: 6px; }
+  .excel-flt-actions { display: flex; gap: 6px; justify-content: space-between; }
+  .excel-flt-list { max-height: 250px; overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 3px; overscroll-behavior: contain; }
+  .excel-flt-opt {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 9px; border-radius: 8px; cursor: pointer; font-size: 12.5px; color: var(--text-2);
+    min-height: 36px;
+  }
+  @media (hover: hover) and (pointer: fine) { .excel-flt-opt:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); } }
+  .excel-flt-opt.is-chk { background: rgba(14, 165, 233, 0.11); color: #e0f2fe; }
+  .excel-flt-opt input { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
+  .excel-flt-lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .excel-flt-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding: 7px 10px; border-radius: var(--radius-sm);
+    background: rgba(14, 165, 233, 0.09); border: 1px solid rgba(56, 189, 248, 0.34);
+  }
   .site-tbl tr:hover td { background: rgba(56, 189, 248, 0.04); }
   .site-domain { font-weight: 700; color: var(--text); word-break: break-word; }
   .site-meta { font-size: 11px; color: var(--muted); }
@@ -1571,17 +1604,39 @@
         </div>
       </div>
 
-      <div class="grid2 mb10">
+      <div class="site-filter-grid mb10">
         <div>
           <label for="siteDevSelect" class="stat-label" data-fa="انتخاب دستگاه">Device</label>
           <select id="siteDevSelect" class="ltr">
             <option value="all" data-fa="همه دستگاه‌ها">All Devices</option>
           </select>
         </div>
+        <div id="siteAppFilterWrap" class="excel-flt">
+          <label for="siteAppFilterBtn" class="stat-label" data-fa="فیلتر اپلیکیشن / کمپانی (Excel)">Filter App / Company</label>
+          <button id="siteAppFilterBtn" type="button" class="excel-flt-btn" aria-haspopup="true" aria-expanded="false">
+            <span id="siteAppFilterVal" class="pdrop-val" data-fa="همه اپ‌ها و کمپانی‌ها">All Apps &amp; Companies</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+          </button>
+          <div id="siteAppFilterMenu" class="excel-flt-menu hidden">
+            <div class="excel-flt-top">
+              <input id="siteAppOptionSearch" type="search" class="pdrop-search" placeholder="Search app or company…" data-fa-ph="جستجوی اپ یا کمپانی…" autocomplete="off" spellcheck="false">
+              <div class="excel-flt-actions">
+                <button id="btnSiteAppAll" type="button" class="btn-xs btn-ghost" data-fa="انتخاب همه">Select All</button>
+                <button id="btnSiteAppClear" type="button" class="btn-xs btn-err" data-fa="حذف فیلتر">Clear Filter</button>
+              </div>
+            </div>
+            <div id="siteAppOptionList" class="excel-flt-list"></div>
+          </div>
+        </div>
         <div>
           <label for="statsSiteSearchInput" class="stat-label" data-fa="جستجوی دامنه، اپ، کمپانی یا IP">Filter Domain, App, Company or IP</label>
           <input id="statsSiteSearchInput" class="ltr" placeholder="e.g. youtube.com, Telegram, Gemini…" data-fa-ph="مثلاً youtube.com یا Telegram یا IP…" autocomplete="off" spellcheck="false">
         </div>
+      </div>
+
+      <div id="siteAppActiveBar" class="excel-flt-bar hidden mb10">
+        <div id="siteAppActiveChips" class="row wrap-row gap6"></div>
+        <button id="btnSiteAppClearBar" type="button" class="btn-xs btn-ghost" data-fa="حذف فیلتر اپ">Clear Filter ×</button>
       </div>
 
       <div id="siteRangeChips" class="chips mb10" role="group" aria-label="Site traffic period" data-fa-aria="بازه زمانی سایت‌ها">
@@ -2357,6 +2412,8 @@ let siteFilterDevice = 'all';
 let siteFilterRange = '24h';
 let siteSortBy = 'total_bytes';
 let siteSortDir = 'desc';
+const siteSelectedApps = new Set();
+let siteAppOptionsCache = [];
 let liveRatesCache = {devices: {}, profiles: {}, isps: {}, total_bps: 0};
 let statsLiveTimer = null;
 let ispTestCache = {};
@@ -6146,9 +6203,75 @@ async function loadStatsTab(period=statsPeriod, manual=false) {
   }
 }
 
+function appOptionDisplayLabel(val) {
+  return val === '__other__' ? T('Unidentified / IP only', 'ناشناس / فقط IP') : val;
+}
+
+function updateSiteAppFilterBtn() {
+  const btn = document.getElementById('siteAppFilterBtn');
+  const valEl = document.getElementById('siteAppFilterVal');
+  const bar = document.getElementById('siteAppActiveBar');
+  const chips = document.getElementById('siteAppActiveChips');
+  const cnt = siteSelectedApps.size;
+  if (btn) btn.classList.toggle('is-filtered', cnt > 0);
+  if (valEl) {
+    if (cnt === 0) {
+      valEl.textContent = T('All Apps & Companies', 'همه اپ‌ها و کمپانی‌ها');
+    } else if (cnt === 1) {
+      const only = Array.from(siteSelectedApps)[0];
+      valEl.textContent = appOptionDisplayLabel(only);
+    } else {
+      const first = appOptionDisplayLabel(Array.from(siteSelectedApps)[0]);
+      valEl.textContent = T(`${first} (+${cnt - 1})`, `${first} (+${cnt - 1})`);
+    }
+  }
+  if (bar && chips) {
+    if (cnt === 0) {
+      bar.classList.add('hidden');
+      chips.innerHTML = '';
+    } else {
+      bar.classList.remove('hidden');
+      chips.innerHTML = `<span class="fs11 fw700">${T('Filtered by:', 'فیلتر شده بر اساس:')}</span>` + Array.from(siteSelectedApps).map(v => {
+        const lbl = appOptionDisplayLabel(v);
+        return `<span class="badge b-info row gap5 ltr" style="padding:3px 8px">${esc(lbl)} <button type="button" class="btn-ghost" data-rmappflt="${esc(v)}" style="padding:0 4px;min-height:auto;line-height:1;font-size:13px;color:#bae6fd">×</button></span>`;
+      }).join('');
+    }
+  }
+}
+
+function renderSiteAppFilterOptions() {
+  const listEl = document.getElementById('siteAppOptionList');
+  if (!listEl) return;
+  const q = (document.getElementById('siteAppOptionSearch')?.value || '').trim().toLowerCase();
+  const opts = (siteAppOptionsCache || []).filter(o => {
+    const lbl = appOptionDisplayLabel(o.value);
+    return !q || lbl.toLowerCase().includes(q) || String(o.value || '').toLowerCase().includes(q);
+  });
+  if (!opts.length) {
+    listEl.innerHTML = `<div class="pdrop-empty">${T('No matching apps or companies', 'موردی یافت نشد')}</div>`;
+    return;
+  }
+  listEl.innerHTML = opts.map(o => {
+    const checked = siteSelectedApps.has(o.value);
+    const lbl = appOptionDisplayLabel(o.value);
+    return `
+      <label class="excel-flt-opt${checked ? ' is-chk' : ''}">
+        <span class="row gap6" style="min-width:0;flex:1">
+          <input type="checkbox" data-appopt="${esc(o.value)}" ${checked ? 'checked' : ''}>
+          <span class="excel-flt-lbl ltr">${esc(lbl)}</span>
+        </span>
+        <span class="site-meta ltr num" style="flex-shrink:0">${formatBytes(o.bytes || 0)} · ${Number(o.count || 0)}</span>
+      </label>
+    `;
+  }).join('');
+}
+
 function renderDeviceSites(d) {
   if (!d) return;
   siteStatsCache = d;
+  siteAppOptionsCache = Array.isArray(d.app_options) ? d.app_options : [];
+  renderSiteAppFilterOptions();
+  updateSiteAppFilterBtn();
   const sel = document.getElementById('siteDevSelect');
   if (sel) {
     const prev = siteFilterDevice || d.device || 'all';
@@ -6284,8 +6407,8 @@ function renderDeviceSites(d) {
           <tr>
             <td class="num site-meta">Σ</td>
             <td>
-              <div>${T('Total', 'جمع کل')} <span class="badge b-mute b-xs num">${Number(d.site_count || rows.length).toLocaleString()} ${T('sites', 'سایت')}</span></div>
-              <div class="site-meta ltr">${esc((d.device && d.device !== 'all') ? d.device : T('All Devices', 'همه دستگاه‌ها'))}</div>
+              <div>${siteSelectedApps.size > 0 ? T('Filtered Total', 'جمع کل (فیلترشده)') : T('Total', 'جمع کل')} <span class="badge b-mute b-xs num">${Number(d.site_count || rows.length).toLocaleString()} ${T('sites', 'سایت')}</span></div>
+              <div class="site-meta ltr">${esc((d.device && d.device !== 'all') ? d.device : T('All Devices', 'همه دستگاه‌ها'))}${siteSelectedApps.size === 1 ? ` · ${esc(appOptionDisplayLabel(Array.from(siteSelectedApps)[0]))}` : (siteSelectedApps.size > 1 ? ` · ${siteSelectedApps.size} ${T('filters', 'فیلتر')}` : '')}</div>
             </td>
             <td class="site-meta">—</td>
             <td class="ltr num" style="color:#fff">${formatBytes(d.total_bytes || 0)}</td>
@@ -6308,6 +6431,7 @@ async function loadDeviceSites(manual=false) {
     params.set('sort_dir', siteSortDir || 'desc');
     const q = (document.getElementById('statsSiteSearchInput')?.value || '').trim();
     if (q) params.set('q', q);
+    siteSelectedApps.forEach(a => params.append('app', a));
 
     if (siteFilterRange === 'custom') {
       const hrs = (document.getElementById('siteCustomHours')?.value || '').trim();
@@ -7795,6 +7919,68 @@ let _statsSiteSearchTimer = null;
 document.getElementById('statsSiteSearchInput').addEventListener('input', () => {
   clearTimeout(_statsSiteSearchTimer);
   _statsSiteSearchTimer = setTimeout(() => loadDeviceSites(false), 260);
+});
+let _siteAppFltTimer = null;
+function scheduleSiteAppReload() {
+  updateSiteAppFilterBtn();
+  clearTimeout(_siteAppFltTimer);
+  _siteAppFltTimer = setTimeout(() => loadDeviceSites(false), 120);
+}
+document.getElementById('siteAppFilterBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  const menu = document.getElementById('siteAppFilterMenu');
+  const open = menu.classList.toggle('hidden');
+  document.getElementById('siteAppFilterBtn').setAttribute('aria-expanded', open ? 'false' : 'true');
+  if (!open) {
+    renderSiteAppFilterOptions();
+    document.getElementById('siteAppOptionSearch').focus();
+  }
+});
+document.getElementById('siteAppOptionSearch').addEventListener('input', renderSiteAppFilterOptions);
+document.getElementById('siteAppOptionList').addEventListener('change', e => {
+  const chk = e.target.closest('input[data-appopt]');
+  if (!chk) return;
+  const val = chk.dataset.appopt || '';
+  if (chk.checked) siteSelectedApps.add(val);
+  else siteSelectedApps.delete(val);
+  const optRow = chk.closest('.excel-flt-opt');
+  if (optRow) optRow.classList.toggle('is-chk', chk.checked);
+  scheduleSiteAppReload();
+});
+document.getElementById('btnSiteAppAll').addEventListener('click', () => {
+  const q = (document.getElementById('siteAppOptionSearch')?.value || '').trim().toLowerCase();
+  (siteAppOptionsCache || []).forEach(o => {
+    const lbl = appOptionDisplayLabel(o.value);
+    if (!q || lbl.toLowerCase().includes(q) || String(o.value || '').toLowerCase().includes(q)) {
+      siteSelectedApps.add(o.value);
+    }
+  });
+  renderSiteAppFilterOptions();
+  scheduleSiteAppReload();
+});
+function clearSiteAppFilters() {
+  siteSelectedApps.clear();
+  renderSiteAppFilterOptions();
+  updateSiteAppFilterBtn();
+  loadDeviceSites(false);
+}
+document.getElementById('btnSiteAppClear').addEventListener('click', clearSiteAppFilters);
+document.getElementById('btnSiteAppClearBar').addEventListener('click', clearSiteAppFilters);
+document.getElementById('siteAppActiveChips').addEventListener('click', e => {
+  const rm = e.target.closest('button[data-rmappflt]');
+  if (!rm) return;
+  siteSelectedApps.delete(rm.dataset.rmappflt || '');
+  renderSiteAppFilterOptions();
+  scheduleSiteAppReload();
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('#siteAppFilterWrap')) {
+    const m = document.getElementById('siteAppFilterMenu');
+    if (m && !m.classList.contains('hidden')) {
+      m.classList.add('hidden');
+      document.getElementById('siteAppFilterBtn').setAttribute('aria-expanded', 'false');
+    }
+  }
 });
 document.getElementById('siteRangeChips').addEventListener('click', e => {
   const ch = e.target.closest('button[data-siterange]');

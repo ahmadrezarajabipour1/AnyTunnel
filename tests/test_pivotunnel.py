@@ -1235,6 +1235,20 @@ class PivoTunnelTests(unittest.TestCase):
                 res2 = srv.get_device_sites_stats(device="Macbook M3", range_key="1h", query="telegram")
                 self.assertEqual([r["site"] for r in res2["sites"]], ["149.154.167.92"])
                 self.assertEqual(fetch_calls, [])
+
+                # Excel-style App/Company multi-select filtering updates totals & preserves full options list
+                res_tg = srv.get_device_sites_stats(device="Macbook M3", range_key="1h", apps=["Telegram"])
+                self.assertEqual([r["site"] for r in res_tg["sites"]], ["149.154.167.92"])
+                self.assertEqual(res_tg["total_bytes"], 1500000)
+                self.assertEqual(res_tg["total_rx_bytes"], 1500000)
+                self.assertEqual(res_tg["total_tx_bytes"], 0)
+                opt_names = {o["value"] for o in res_tg["app_options"]}
+                self.assertIn("Telegram", opt_names)
+                self.assertIn("Google Gemini", opt_names)
+
+                res_multi = srv.get_device_sites_stats(device="Macbook M3", range_key="1h", apps=["Telegram", "Google Gemini"])
+                self.assertEqual({r["site"] for r in res_multi["sites"]}, {"149.154.167.92", "robinfrontend-pa.googleapis.com"})
+                self.assertEqual(res_multi["total_bytes"], 1600000)
         finally:
             srv._fetch_ip_company_info = orig_fetch
             srv.STATS_DB_FILE = orig_db
